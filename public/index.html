@@ -470,6 +470,105 @@
                 <div class="label-preview-stage" id="labelPreviewStage"></div>
               </section>
             </div>
+
+            <section class="a4-editor-panel">
+              <div class="a4-editor-heading">
+                <div>
+                  <h2>A4 排版</h2>
+                  <p>直接在标签上改字，可排列不同瓶或重复标签。</p>
+                </div>
+                <div class="label-actions">
+                  <button
+                    class="button secondary compact"
+                    type="button"
+                    id="addCurrentToA4Button"
+                  >
+                    <i data-lucide="file-plus-2"></i>
+                    <span>加入当前标签</span>
+                  </button>
+                  <button
+                    class="button tertiary compact"
+                    type="button"
+                    id="fillA4FromQueueButton"
+                  >
+                    <i data-lucide="list-plus"></i>
+                    <span>按队列排版</span>
+                  </button>
+                  <button
+                    class="button ghost compact"
+                    type="button"
+                    id="clearA4Button"
+                  >
+                    清空
+                  </button>
+                  <button
+                    class="button primary compact"
+                    type="button"
+                    id="exportA4PdfButton"
+                    title="在打印窗口选择另存为 PDF"
+                  >
+                    <i data-lucide="file-down"></i>
+                    <span>导出 PDF</span>
+                  </button>
+                </div>
+              </div>
+              <div class="a4-toolbar">
+                <label>
+                  <span>每页列数</span>
+                  <select id="a4Columns">
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                    <option value="7" selected>7</option>
+                  </select>
+                </label>
+                <label class="a4-zoom-control">
+                  <span>预览缩放</span>
+                  <input
+                    id="a4Zoom"
+                    type="range"
+                    min="50"
+                    max="150"
+                    step="10"
+                    value="120"
+                  />
+                  <strong id="a4ZoomValue">120%</strong>
+                </label>
+                <div class="a4-item-controls" id="a4ItemControls" hidden>
+                  <button
+                    class="button ghost compact"
+                    type="button"
+                    data-a4-action="font-down"
+                  >
+                    A−
+                  </button>
+                  <button
+                    class="button ghost compact"
+                    type="button"
+                    data-a4-action="font-up"
+                  >
+                    A+
+                  </button>
+                  <button
+                    class="button ghost compact"
+                    type="button"
+                    data-a4-action="duplicate"
+                  >
+                    复制
+                  </button>
+                  <button
+                    class="button ghost compact"
+                    type="button"
+                    data-a4-action="delete"
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+              <div class="a4-preview-scroll">
+                <div class="a4-pages" id="a4Pages"></div>
+              </div>
+            </section>
           </section>
         </div>
       </main>

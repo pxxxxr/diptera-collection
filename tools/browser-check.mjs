@@ -575,6 +575,45 @@ async function main() {
   const labelCount = await evaluate(
     `document.querySelectorAll('#labelPreviewStage .print-label').length`,
   );
+  const a4Editor = await evaluate(`
+    (() => {
+      document.querySelector('#addCurrentToA4Button').click();
+      const labels = Array.from(document.querySelectorAll('#a4Pages .a4-label'));
+      if (labels[0]) {
+        labels[0].innerHTML = '<div class="collection-line">A4 EDIT TEST</div>';
+        labels[0].dispatchEvent(new InputEvent('input', { bubbles: true }));
+      }
+      window.print = () => {};
+      document.querySelector('#exportA4PdfButton').click();
+      return {
+        labels: labels.length,
+        editable: labels.every((label) => label.isContentEditable),
+        printSheets: document.querySelectorAll('#printRoot .a4-sheet').length,
+        printLabels: document.querySelectorAll('#printRoot .a4-label').length
+      };
+    })();
+  `);
+  await wait(300);
+  let a4PrintMetrics = null;
+  if (reviewDir) {
+    a4PrintMetrics = await evaluate(`
+      (() => {
+        const copies = document.querySelector('#labelCopies');
+        copies.value = '110';
+        copies.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('#fillA4FromQueueButton').click();
+        window.print = () => {};
+        document.querySelector('#exportA4PdfButton').click();
+        return {
+          editorLabels: document.querySelectorAll('#a4Pages .a4-label').length,
+          sheets: document.querySelectorAll('#printRoot .a4-sheet').length,
+          printLabels: document.querySelectorAll('#printRoot .a4-label').length
+        };
+      })();
+    `);
+    await wait(500);
+  }
+  await capture("a4-editor-cdp.png");
   const created = createdRecord
     ? {
         id: createdRecord.id,
@@ -593,6 +632,22 @@ async function main() {
   await capture("labels-cdp.png");
   let printSizes = null;
   if (reviewDir) {
+    await client.send("Emulation.setEmulatedMedia", { media: "print" });
+    const a4Pdf = await client.send("Page.printToPDF", {
+      printBackground: true,
+      paperWidth: 8.27,
+      paperHeight: 11.69,
+      marginTop: 0,
+      marginBottom: 0,
+      marginLeft: 0,
+      marginRight: 0,
+    });
+    await fs.mkdir(reviewDir, { recursive: true });
+    await fs.writeFile(
+      path.join(reviewDir, "a4-labels-print.pdf"),
+      Buffer.from(a4Pdf.data, "base64"),
+    );
+    await client.send("Emulation.setEmulatedMedia", { media: "screen" });
     await evaluate(`
       (() => {
         const source = document.querySelector('#labelPreviewStage .print-set');
@@ -668,6 +723,8 @@ async function main() {
         mobileMetrics,
         dialogOpen,
         created,
+        a4Editor,
+        a4PrintMetrics,
         childRecord: childRecord
           ? {
               bottleNo: childRecord.bottleNo,

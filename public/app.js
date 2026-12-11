@@ -2,6 +2,7 @@
 
 const STORAGE_KEY = "specimen-locator-state-v2";
 const EDIT_TOKEN_KEY = "diptera-collection-edit-token";
+const A4_STORAGE_KEY = "diptera-a4-layout-v1";
 
 const GROUP_META = {
   CAL: {
@@ -172,6 +173,10 @@ let backendMode = "local";
 let supabaseClient = null;
 let supabaseUser = null;
 let supabaseStateId = "main";
+let a4Items = [];
+let activeA4ItemId = null;
+let a4Columns = 7;
+let a4Zoom = 1.2;
 let saveChain = Promise.resolve();
 let toastTimer = null;
 
@@ -182,6 +187,7 @@ document.addEventListener("DOMContentLoaded", init);
 
 async function init() {
   editToken = localStorage.getItem(EDIT_TOKEN_KEY) || "";
+  loadA4Layout();
   await initializeBackend();
   bindEvents();
   buildStaticFamilyControls();
@@ -358,6 +364,23 @@ function bindEvents() {
     }
     printEntities(entities, getLabelCopies());
   });
+  $("#addCurrentToA4Button").addEventListener("click", addCurrentToA4);
+  $("#fillA4FromQueueButton").addEventListener("click", fillA4FromQueue);
+  $("#clearA4Button").addEventListener("click", clearA4Layout);
+  $("#exportA4PdfButton").addEventListener("click", exportA4Pdf);
+  $("#a4Columns").addEventListener("change", (event) => {
+    a4Columns = Number(event.target.value) || 7;
+    saveA4Layout();
+    renderA4Editor();
+  });
+  $("#a4Zoom").addEventListener("input", (event) => {
+    a4Zoom = Number(event.target.value) / 100;
+    $("#a4ZoomValue").textContent = `${Math.round(a4Zoom * 100)}%`;
+    renderA4Editor();
+  });
+  $("#a4Pages").addEventListener("focusin", handleA4Focus);
+  $("#a4Pages").addEventListener("input", handleA4Input);
+  $("#a4ItemControls").addEventListener("click", handleA4ItemAction);
 
   $("#quickExportButton").addEventListener("click", exportJson);
   $("#exportJsonButton").addEventListener("click", exportJson);
@@ -1432,6 +1455,7 @@ function toggleAllCabinets() {
 function renderLabelView() {
   renderLabelQueue();
   renderLabelPreview();
+  renderA4Editor();
 }
 
 function renderLabelQueue() {
@@ -1627,6 +1651,244 @@ function updateLabelPrintSummary() {
     0,
   ) * copies;
   $("#labelPrintSummary").textContent = `${groups} 组 / ${labels} 张`;
+}
+
+function loadA4Layout() {
+  try {
+    const raw = localStorage.getItem(A4_STORAGE_KEY);
+    if (!raw) return;
+    const payload = JSON.parse(raw);
+    if (Array.isArray(payload.items)) {
+      a4Items = payload.items.filter(
+        (item) =>
+          item &&
+          item.id &&
+          item.contentHtml &&
+          (item.type === "collection" || item.type === "location"),
+      );
+    }
+    if (Number(payload.columns) >= 4 && Number(payload.columns) <= 7) {
+      a4Columns = Number(payload.columns);
+    }
+    if (Number(payload.zoom) >= 0.5 && Number(payload.zoom) <= 1.5) {
+      a4Zoom = Number(payload.zoom);
+    }
+  } catch (error) {
+    console.warn("读取 A4 排版失败", error);
+  }
+}
+
+function saveA4Layout() {
+  try {
+    localStorage.setItem(
+      A4_STORAGE_KEY,
+      JSON.stringify({
+        items: a4Items,
+        columns: a4Columns,
+        zoom: a4Zoom,
+      }),
+    );
+  } catch (error) {
+    console.warn("保存 A4 排版失败", error);
+  }
+}
+
+function labelInnerHtml(labelHtml) {
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = labelHtml;
+  return wrapper.firstElementChild?.innerHTML || "";
+}
+
+function makeA4Item(record, type, sourceKind) {
+  const labelHtml =
+    type === "collection"
+      ? buildCollectionLabel(record)
+      : buildLocationLabel(record);
+  return {
+    id: makeId(),
+    recordId: record.id,
+    sourceKind,
+    type,
+    contentHtml: labelInnerHtml(labelHtml),
+    fontScale: 1,
+  };
+}
+
+function addEntityToA4(entity, copies) {
+  for (let copy = 0; copy < copies; copy += 1) {
+    a4Items.push(
+      makeA4Item(entity.record, "collection", entity.kind),
+    );
+    if (entity.kind !== "original") {
+      a4Items.push(makeA4Item(entity.record, "location", entity.kind));
+    }
+  }
+}
+
+function addCurrentToA4() {
+  const entity = getLabelEntity(labelPreviewId);
+  if (!entity) {
+    showToast("请先选择一条瓶记录");
+    return;
+  }
+  const copies = getLabelCopies();
+  addEntityToA4(entity, copies);
+  activeA4ItemId = a4Items.at(-1)?.id || null;
+  saveA4Layout();
+  renderA4Editor();
+  showToast(`已加入 ${copies} 组当前标签`);
+}
+
+function fillA4FromQueue() {
+  const entities = getSelectedPrintEntities();
+  if (!entities.length) {
+    showToast("打印队列为空");
+    return;
+  }
+  const copies = getLabelCopies();
+  a4Items = [];
+  entities.forEach((entity) => addEntityToA4(entity, copies));
+  activeA4ItemId = a4Items[0]?.id || null;
+  saveA4Layout();
+  renderA4Editor();
+  showToast(`已按队列生成 ${entities.length} 组标签`);
+}
+
+function clearA4Layout() {
+  a4Items = [];
+  activeA4ItemId = null;
+  saveA4Layout();
+  renderA4Editor();
+}
+
+function renderA4Editor() {
+  const pages = $("#a4Pages");
+  if (!pages) return;
+  $("#a4Columns").value = String(a4Columns);
+  $("#a4Zoom").value = String(Math.round(a4Zoom * 100));
+  $("#a4ZoomValue").textContent = `${Math.round(a4Zoom * 100)}%`;
+  updateA4ItemControls();
+
+  if (!a4Items.length) {
+    pages.innerHTML = `
+      <div class="a4-empty">
+        <div>还没有加入打印标签</div>
+      </div>
+    `;
+    return;
+  }
+
+  const capacity = a4Columns * 31;
+  const chunks = [];
+  for (let index = 0; index < a4Items.length; index += capacity) {
+    chunks.push(a4Items.slice(index, index + capacity));
+  }
+
+  pages.innerHTML = chunks
+    .map(
+      (chunk) => `
+        <section
+          class="a4-sheet"
+          style="--a4-columns:${a4Columns};--a4-zoom:${a4Zoom}"
+        >
+          <div class="a4-grid">
+            ${chunk
+              .map(
+                (item) => `
+                  <div class="a4-label-wrapper">
+                    <div
+                      class="a4-label ${item.type}-label ${
+                        item.id === activeA4ItemId ? "active" : ""
+                      }"
+                      contenteditable="true"
+                      spellcheck="false"
+                      data-a4-item-id="${escapeHtml(item.id)}"
+                      style="--label-font-scale:${item.fontScale || 1}"
+                    >${item.contentHtml}</div>
+                  </div>
+                `,
+              )
+              .join("")}
+          </div>
+        </section>
+      `,
+    )
+    .join("");
+}
+
+function updateA4ItemControls() {
+  const controls = $("#a4ItemControls");
+  if (!controls) return;
+  controls.hidden = !a4Items.some((item) => item.id === activeA4ItemId);
+}
+
+function handleA4Focus(event) {
+  const label = event.target.closest("[data-a4-item-id]");
+  if (!label) return;
+  activeA4ItemId = label.dataset.a4ItemId;
+  document.querySelectorAll(".a4-label.active").forEach((item) => {
+    item.classList.remove("active");
+  });
+  label.classList.add("active");
+  updateA4ItemControls();
+}
+
+function handleA4Input(event) {
+  const label = event.target.closest("[data-a4-item-id]");
+  if (!label) return;
+  const item = a4Items.find((entry) => entry.id === label.dataset.a4ItemId);
+  if (!item) return;
+  item.contentHtml = label.innerHTML;
+  saveA4Layout();
+}
+
+function handleA4ItemAction(event) {
+  const button = event.target.closest("[data-a4-action]");
+  if (!button) return;
+  const index = a4Items.findIndex((item) => item.id === activeA4ItemId);
+  if (index < 0) return;
+  const item = a4Items[index];
+  const action = button.dataset.a4Action;
+
+  if (action === "font-down") {
+    item.fontScale = Math.max(0.55, Number(item.fontScale || 1) - 0.1);
+  }
+  if (action === "font-up") {
+    item.fontScale = Math.min(1.6, Number(item.fontScale || 1) + 0.1);
+  }
+  if (action === "duplicate") {
+    const duplicate = {
+      ...item,
+      id: makeId(),
+      contentHtml: item.contentHtml,
+    };
+    a4Items.splice(index + 1, 0, duplicate);
+    activeA4ItemId = duplicate.id;
+  }
+  if (action === "delete") {
+    a4Items.splice(index, 1);
+    activeA4ItemId =
+      a4Items[index]?.id || a4Items[index - 1]?.id || null;
+  }
+
+  saveA4Layout();
+  renderA4Editor();
+}
+
+function exportA4Pdf() {
+  if (!a4Items.length) {
+    showToast("请先加入需要打印的标签");
+    return;
+  }
+  renderA4Editor();
+  const clone = $("#a4Pages").cloneNode(true);
+  clone.querySelectorAll("[contenteditable]").forEach((label) => {
+    label.removeAttribute("contenteditable");
+    label.classList.remove("active");
+  });
+  $("#printRoot").innerHTML = clone.outerHTML;
+  $("#printRoot").setAttribute("aria-hidden", "false");
+  window.print();
 }
 
 function buildPrintSet(record) {
