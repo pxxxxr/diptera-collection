@@ -3090,6 +3090,9 @@ async function supabaseSignUp() {
   const { data, error } = await supabaseClient.auth.signUp({
     email,
     password,
+    options: {
+      emailRedirectTo: `${location.origin}${location.pathname}`,
+    },
   });
   if (error) {
     showToast(`注册失败：${error.message}`);
