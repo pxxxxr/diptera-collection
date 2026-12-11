@@ -20,3 +20,11 @@ __pycache__/
 *.log
 server.out.log
 server.err.log
+
+# One-time local deployment automation
+tools/edge-probe.mjs
+tools/github-add-ssh.mjs
+tools/github-create-repo.mjs
+tools/github-create-token.mjs
+tools/supabase-*.mjs
+tools/sql/
