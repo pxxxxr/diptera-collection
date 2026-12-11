@@ -1,0 +1,1105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="沈阳大学生命科学与工程学院双翅目标本库的瓶级定位、鉴定记录与两签打印工具"
+    />
+    <title>沈阳大学生命科学与工程学院双翅目标本库</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./vendor/lucide.min.js" defer></script>
+    <script src="./vendor/supabase.js" defer></script>
+    <script src="./config.js" defer></script>
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <i data-lucide="microscope"></i>
+          </span>
+          <span class="brand-copy">
+            <strong>沈阳大学生命科学<br />与工程学院</strong>
+            <span>双翅目标本库</span>
+          </span>
+        </div>
+
+        <nav class="main-nav" aria-label="主要视图">
+          <button class="nav-item active" type="button" data-view="dashboard">
+            <i data-lucide="layout-dashboard"></i>
+            <span>总览</span>
+          </button>
+          <button class="nav-item" type="button" data-view="originals">
+            <i data-lucide="archive-restore"></i>
+            <span>原瓶库</span>
+          </button>
+          <button class="nav-item" type="button" data-view="bottles">
+            <i data-lucide="vials"></i>
+            <span>分瓶库</span>
+          </button>
+          <button class="nav-item" type="button" data-view="storage">
+            <i data-lucide="archive"></i>
+            <span>存放位置</span>
+          </button>
+          <button class="nav-item" type="button" data-view="labels">
+            <i data-lucide="tags"></i>
+            <span>两签打印</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+
+        <div class="side-actions">
+          <button class="nav-item subtle" type="button" id="openSettingsButton">
+            <i data-lucide="settings"></i>
+            <span>数据与设置</span>
+          </button>
+          <div class="connection-state">
+            <span class="connection-dot" id="connectionDot"></span>
+            <span id="saveStatus">正在连接</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div class="topbar-title">
+            <button
+              class="icon-button mobile-menu"
+              id="mobileMenuButton"
+              type="button"
+              aria-label="打开导航"
+              title="打开导航"
+            >
+              <i data-lucide="menu"></i>
+            </button>
+            <div>
+              <h1 id="viewTitle">总览</h1>
+              <p id="viewSubtitle">瓶、鉴定与存放位置</p>
+            </div>
+          </div>
+
+          <div class="topbar-actions">
+            <label class="search-field" for="globalSearch">
+              <i data-lucide="search"></i>
+              <input
+                id="globalSearch"
+                type="search"
+                autocomplete="off"
+                placeholder="搜瓶号、分类、位置"
+              />
+              <kbd>/</kbd>
+            </label>
+            <button
+              class="button secondary compact"
+              id="quickExportButton"
+              type="button"
+            >
+              <i data-lucide="download"></i>
+              <span>备份</span>
+            </button>
+            <button
+              class="button primary"
+              id="addRecordButton"
+              type="button"
+            >
+              <i data-lucide="plus"></i>
+              <span>新增瓶</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="content">
+          <section class="view active" id="view-dashboard">
+            <div class="metric-strip" id="metricStrip">
+              <article class="metric">
+                <span class="metric-label">原瓶数据</span>
+                <strong id="metricTotal">0</strong>
+                <span class="metric-detail" id="metricTotalDetail">采集瓶底账</span>
+              </article>
+              <article class="metric">
+                <span class="metric-label">分瓶记录</span>
+                <strong id="metricSpecies">0</strong>
+                <span class="metric-detail" id="metricSpeciesDetail">后续挑拣瓶</span>
+              </article>
+              <article class="metric">
+                <span class="metric-label">待处理</span>
+                <strong id="metricPending">0</strong>
+                <span class="metric-detail">需要继续处理</span>
+              </article>
+              <article class="metric">
+                <span class="metric-label">已用位置</span>
+                <strong id="metricLocations">0</strong>
+                <span class="metric-detail" id="metricCabinets">0 个柜</span>
+              </article>
+            </div>
+
+            <div class="dashboard-grid">
+              <section class="panel recent-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h2>最近原瓶</h2>
+                    <p>按采集号排列</p>
+                  </div>
+                  <button
+                    class="text-button"
+                    type="button"
+                    data-open-view="originals"
+                  >
+                    查看全部
+                    <i data-lucide="arrow-right"></i>
+                  </button>
+                </div>
+                <div class="table-shell compact-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>原瓶号</th>
+                        <th>采集日期</th>
+                        <th>地点</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody id="recentOriginalsBody"></tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section class="panel distribution-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h2>地区分布</h2>
+                    <p>原始采集瓶所在省市</p>
+                  </div>
+                  <button
+                    class="icon-button"
+                    type="button"
+                    data-open-view="originals"
+                    aria-label="查看存放位置"
+                    title="查看存放位置"
+                  >
+                    <i data-lucide="arrow-up-right"></i>
+                  </button>
+                </div>
+                <div class="distribution-list" id="regionDistribution"></div>
+              </section>
+            </div>
+
+            <section class="panel pending-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>待处理记录</h2>
+                  <p>待鉴定、暂定与待复核</p>
+                </div>
+                <span class="count-badge" id="pendingCountBadge">0</span>
+              </div>
+              <div class="pending-list" id="pendingList"></div>
+            </section>
+          </section>
+
+          <section class="view" id="view-originals">
+            <div class="filter-bar">
+              <label class="filter-control">
+                <span>年份</span>
+                <select id="filterOriginalYear">
+                  <option value="">全部</option>
+                </select>
+              </label>
+              <label class="filter-control">
+                <span>记录状态</span>
+                <select id="filterOriginalStatus">
+                  <option value="">全部</option>
+                  <option value="原瓶">原瓶</option>
+                  <option value="待补录">待补录</option>
+                </select>
+              </label>
+              <label class="filter-control">
+                <span>保藏</span>
+                <select id="filterOriginalPreservation">
+                  <option value="">全部</option>
+                </select>
+              </label>
+              <label class="filter-control">
+                <span>省市</span>
+                <select id="filterOriginalProvince">
+                  <option value="">全部</option>
+                </select>
+              </label>
+              <button
+                class="text-button clear-filters"
+                type="button"
+                id="clearOriginalFiltersButton"
+              >
+                清除筛选
+              </button>
+            </div>
+
+            <div class="bottle-toolbar">
+              <div class="result-summary">
+                <strong id="originalResultCount">0</strong>
+                <span>个原始采集瓶</span>
+                <span class="sample-note" id="originalMissingNote">含待补录</span>
+              </div>
+              <div class="toolbar-actions">
+                <button
+                  class="button tertiary compact"
+                  type="button"
+                  id="exportOriginalCsvButton"
+                >
+                  <i data-lucide="sheet"></i>
+                  <span>导出原瓶 CSV</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="table-shell bottle-table-shell">
+              <table class="bottle-table original-table">
+                <thead>
+                  <tr>
+                    <th>原瓶号</th>
+                    <th>采集日期</th>
+                    <th>采集人</th>
+                    <th>省市 / 区县</th>
+                    <th>地点 / 生境</th>
+                    <th>保藏</th>
+                    <th>状态</th>
+                    <th class="action-column">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="originalTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="view" id="view-bottles">
+            <div class="filter-bar">
+              <label class="filter-control">
+                <span>类群</span>
+                <select id="filterGroup">
+                  <option value="">全部</option>
+                  <option value="CAL">有瓣</option>
+                  <option value="PHO">蚤蝇</option>
+                  <option value="ULI">鼓翅蝇</option>
+                </select>
+              </label>
+              <label class="filter-control">
+                <span>科</span>
+                <select id="filterFamily">
+                  <option value="">全部</option>
+                </select>
+              </label>
+              <label class="filter-control">
+                <span>鉴定状态</span>
+                <select id="filterStatus">
+                  <option value="">全部</option>
+                  <option value="待鉴定">待鉴定</option>
+                  <option value="暂定">暂定</option>
+                  <option value="待复核">待复核</option>
+                  <option value="已确认">已确认</option>
+                </select>
+              </label>
+              <label class="filter-control">
+                <span>柜子</span>
+                <select id="filterCabinet">
+                  <option value="">全部</option>
+                </select>
+              </label>
+              <button
+                class="text-button clear-filters"
+                type="button"
+                id="clearFiltersButton"
+              >
+                清除筛选
+              </button>
+            </div>
+
+            <div class="bottle-toolbar">
+              <div class="result-summary">
+                <strong id="bottleResultCount">0</strong>
+                <span>条匹配记录</span>
+                <span class="sample-note" id="sampleNote">含示例数据</span>
+              </div>
+              <div class="toolbar-actions">
+                <button
+                  class="button tertiary compact"
+                  type="button"
+                  id="printSelectedButton"
+                >
+                  <i data-lucide="printer"></i>
+                  <span>打印选中</span>
+                  <span class="button-count" id="selectedCount">0</span>
+                </button>
+                <button
+                  class="button tertiary compact"
+                  type="button"
+                  id="exportCsvButton"
+                >
+                  <i data-lucide="sheet"></i>
+                  <span>导出 CSV</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="table-shell bottle-table-shell">
+              <table class="bottle-table">
+                <thead>
+                  <tr>
+                    <th class="check-column">
+                      <input
+                        type="checkbox"
+                        id="selectAllBottles"
+                        aria-label="选择全部可见瓶"
+                      />
+                    </th>
+                    <th>瓶号</th>
+                    <th>类群 / 科</th>
+                    <th>最低鉴定</th>
+                    <th>存放位置</th>
+                    <th>状态</th>
+                    <th>更新</th>
+                    <th class="action-column">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="bottleTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="view" id="view-storage">
+            <div class="storage-toolbar">
+              <div class="storage-summary" id="storageSummary"></div>
+              <button
+                class="button secondary compact"
+                type="button"
+                id="expandAllCabinetsButton"
+              >
+                <i data-lucide="chevrons-down-up"></i>
+                <span>展开全部</span>
+              </button>
+            </div>
+            <div class="storage-grid" id="storageGrid"></div>
+          </section>
+
+          <section class="view" id="view-labels">
+            <div class="labels-layout">
+              <section class="panel label-queue-panel">
+                <div class="panel-heading">
+                  <div>
+                    <h2>打印队列</h2>
+                    <p>选择需要生成两签的瓶子</p>
+                  </div>
+                  <span class="count-badge" id="labelQueueCount">0</span>
+                </div>
+                <label class="queue-search search-field" for="labelQueueSearch">
+                  <i data-lucide="search"></i>
+                  <input
+                    id="labelQueueSearch"
+                    type="search"
+                    placeholder="筛选打印队列"
+                  />
+                </label>
+                <div class="queue-batch-controls">
+                  <select id="labelSourceFilter" aria-label="标签来源">
+                    <option value="">全部来源</option>
+                    <option value="original">原瓶</option>
+                    <option value="record">分瓶</option>
+                  </select>
+                  <button
+                    class="button tertiary compact"
+                    type="button"
+                    id="addFilteredToQueueButton"
+                  >
+                    <i data-lucide="list-plus"></i>
+                    <span>加入当前列表</span>
+                  </button>
+                  <button
+                    class="text-button"
+                    type="button"
+                    id="clearLabelQueueButton"
+                  >
+                    清空
+                  </button>
+                </div>
+                <div class="queue-print-options">
+                  <label for="labelCopies">
+                    <span>每瓶份数</span>
+                    <input
+                      id="labelCopies"
+                      type="number"
+                      min="1"
+                      max="99"
+                      step="1"
+                      value="1"
+                    />
+                  </label>
+                  <span id="labelPrintSummary">0 组</span>
+                </div>
+                <div class="label-queue" id="labelQueue"></div>
+              </section>
+
+              <section class="label-preview-panel">
+                <div class="label-preview-heading">
+                  <div>
+                    <h2>两签预览</h2>
+                    <p id="labelPreviewCaption">选择一条瓶记录</p>
+                  </div>
+                  <div class="label-actions">
+                    <button
+                      class="button secondary compact"
+                      type="button"
+                      id="printCurrentButton"
+                    >
+                      <i data-lucide="printer"></i>
+                      <span>打印这一组</span>
+                    </button>
+                    <button
+                      class="button primary compact"
+                      type="button"
+                      id="printQueueButton"
+                    >
+                      <i data-lucide="printer-check"></i>
+                      <span>打印队列</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="label-preview-notice" id="labelPreviewNotice" hidden></div>
+                <div class="label-preview-stage" id="labelPreviewStage"></div>
+              </section>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <aside class="drawer" id="detailDrawer" aria-hidden="true">
+      <div class="drawer-header">
+        <div>
+          <span class="eyebrow">瓶记录</span>
+          <h2 id="detailBottleNo">—</h2>
+        </div>
+        <button
+          class="icon-button"
+          id="closeDrawerButton"
+          type="button"
+          aria-label="关闭详情"
+          title="关闭详情"
+        >
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="drawer-body" id="detailBody"></div>
+    </aside>
+    <div class="drawer-scrim" id="drawerScrim"></div>
+
+    <dialog class="modal record-modal" id="recordDialog">
+      <form method="dialog" id="recordForm">
+        <div class="modal-header">
+          <div>
+            <span class="eyebrow" id="recordModalEyebrow">新增记录</span>
+            <h2 id="recordModalTitle">登记新瓶</h2>
+          </div>
+          <button
+            class="icon-button"
+            type="button"
+            data-close-dialog="recordDialog"
+            aria-label="关闭"
+            title="关闭"
+          >
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <input type="hidden" id="recordId" name="recordId" />
+
+          <section class="form-section">
+            <div class="form-section-heading">
+              <span>01</span>
+              <div>
+                <h3 id="recordFirstSectionTitle">瓶与采集</h3>
+                <p id="recordFirstSectionDescription">固定瓶号与原采集瓶</p>
+              </div>
+            </div>
+            <div class="form-grid two-columns">
+              <label class="field wide">
+                <span>瓶号</span>
+                <div class="input-with-action">
+                  <input
+                    id="bottleNo"
+                    name="bottleNo"
+                    required
+                    autocomplete="off"
+                    placeholder="例如 26-630-CAL-01"
+                  />
+                  <button
+                    class="inline-action"
+                    type="button"
+                    id="generateBottleNoButton"
+                  >
+                    生成
+                  </button>
+                </div>
+              </label>
+              <label class="field">
+                <span>原采集瓶</span>
+                <input
+                  id="originalBottle"
+                  name="originalBottle"
+                  list="originalBottleOptions"
+                  required
+                  autocomplete="off"
+                  placeholder="例如 20260630"
+                />
+              </label>
+              <label class="field">
+                <span>父瓶</span>
+                <input
+                  id="parentBottle"
+                  name="parentBottle"
+                  autocomplete="off"
+                  placeholder="上一级瓶号"
+                />
+              </label>
+              <label class="field">
+                <span>采集日期</span>
+                <input id="collectionDate" name="collectionDate" type="date" />
+              </label>
+              <label class="field">
+                <span>采集人</span>
+                <input id="collector" name="collector" autocomplete="off" />
+              </label>
+              <label class="field wide">
+                <span>采集地</span>
+                <input
+                  id="locality"
+                  name="locality"
+                  autocomplete="off"
+                  placeholder="省、地点、海拔或样地"
+                />
+              </label>
+              <label class="field">
+                <span>采集方式</span>
+                <input id="method" name="method" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>生境</span>
+                <input id="habitat" name="habitat" autocomplete="off" />
+              </label>
+            </div>
+          </section>
+
+          <section class="form-section">
+            <div class="form-section-heading">
+              <span>02</span>
+              <div>
+                <h3>分类鉴定</h3>
+                <p>只填写已经确认的阶元</p>
+              </div>
+            </div>
+            <div class="form-grid three-columns">
+              <label class="field">
+                <span>类群</span>
+                <select id="group" name="group" required>
+                  <option value="CAL">有瓣</option>
+                  <option value="PHO">蚤蝇</option>
+                  <option value="ULI">鼓翅蝇</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>科</span>
+                <select id="family" name="family">
+                  <option value="">科待定</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>科拉丁名</span>
+                <input
+                  id="familyLatin"
+                  name="familyLatin"
+                  autocomplete="off"
+                  placeholder="自动填入"
+                  readonly
+                />
+              </label>
+              <label class="field">
+                <span>亚科</span>
+                <input id="subfamily" name="subfamily" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>亚科拉丁名</span>
+                <input
+                  id="subfamilyLatin"
+                  name="subfamilyLatin"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="field">
+                <span>鉴定阶元</span>
+                <select id="rank" name="rank">
+                  <option value="">自动判断</option>
+                  <option value="类群">类群</option>
+                  <option value="科">科</option>
+                  <option value="亚科">亚科</option>
+                  <option value="属">属</option>
+                  <option value="亚属">亚属</option>
+                  <option value="种团">种团</option>
+                  <option value="种">种</option>
+                  <option value="形态种">形态种</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>属中文名</span>
+                <input
+                  id="genusChinese"
+                  name="genusChinese"
+                  autocomplete="off"
+                  placeholder="例如 丽蝇属"
+                />
+              </label>
+              <label class="field">
+                <span>属拉丁名</span>
+                <input id="genus" name="genus" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>亚属</span>
+                <input id="subgenus" name="subgenus" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>种团</span>
+                <input
+                  id="speciesGroup"
+                  name="speciesGroup"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="field wide">
+                <span>种或形态种</span>
+                <input
+                  id="species"
+                  name="species"
+                  autocomplete="off"
+                  placeholder="例如 vicina 或 sp. 01"
+                />
+              </label>
+              <label class="field">
+                <span>鉴定状态</span>
+                <select id="detStatus" name="detStatus">
+                  <option value="待鉴定">待鉴定</option>
+                  <option value="暂定">暂定</option>
+                  <option value="待复核">待复核</option>
+                  <option value="已确认">已确认</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>鉴定人</span>
+                <input id="determiner" name="determiner" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>鉴定日期</span>
+                <input id="detDate" name="detDate" type="date" />
+              </label>
+            </div>
+            <div class="taxonomy-preview" id="taxonomyPreview">
+              <span>分类核对</span>
+              <strong>未填写鉴定</strong>
+            </div>
+            <label class="taxon-confirm">
+              <input type="checkbox" id="taxonVerified" />
+              <span>科、属中文名与拉丁名已核对</span>
+            </label>
+          </section>
+
+          <section class="form-section">
+            <div class="form-section-heading">
+              <span>03</span>
+              <div>
+                <h3>瓶与存放</h3>
+                <p>单头或批次，以及柜内位置</p>
+              </div>
+            </div>
+            <div class="form-grid three-columns">
+              <label class="field">
+                <span>瓶类型</span>
+                <select id="bottleType" name="bottleType">
+                  <option value="单头">单头</option>
+                  <option value="批量">批量</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>数量</span>
+                <input
+                  id="quantity"
+                  name="quantity"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value="1"
+                />
+              </label>
+              <label class="field">
+                <span>DNA / 提取号</span>
+                <input id="dnaId" name="dnaId" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>柜子</span>
+                <input
+                  id="cabinet"
+                  name="cabinet"
+                  autocomplete="off"
+                  placeholder="例如 A柜"
+                />
+              </label>
+              <label class="field">
+                <span>层</span>
+                <input
+                  id="shelf"
+                  name="shelf"
+                  autocomplete="off"
+                  placeholder="例如 2层"
+                />
+              </label>
+              <label class="field">
+                <span>盒</span>
+                <input
+                  id="box"
+                  name="box"
+                  autocomplete="off"
+                  placeholder="例如 3盒"
+                />
+              </label>
+              <label class="field">
+                <span>格位</span>
+                <input
+                  id="slot"
+                  name="slot"
+                  autocomplete="off"
+                  placeholder="例如 07位"
+                />
+              </label>
+              <label class="field wide-2">
+                <span>备注</span>
+                <textarea id="notes" name="notes" rows="3"></textarea>
+              </label>
+            </div>
+          </section>
+          <input type="hidden" id="sourceOriginalId" />
+          <input type="hidden" id="parentRecordId" />
+        </div>
+
+        <div class="modal-footer">
+          <button
+            class="button ghost"
+            type="button"
+            data-close-dialog="recordDialog"
+          >
+            取消
+          </button>
+          <button class="button primary" type="submit">
+            <i data-lucide="save"></i>
+            <span>保存记录</span>
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="modal settings-modal" id="settingsDialog">
+      <div class="modal-header">
+        <div>
+          <span class="eyebrow">数据与设置</span>
+          <h2>备份与维护</h2>
+        </div>
+        <button
+          class="icon-button"
+          type="button"
+          data-close-dialog="settingsDialog"
+          aria-label="关闭"
+          title="关闭"
+        >
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body settings-body">
+        <section class="settings-section">
+          <div>
+            <h3>数据备份</h3>
+            <p>导出完整 JSON，或从已有备份恢复。</p>
+          </div>
+          <div class="settings-actions">
+            <button class="button secondary" type="button" id="exportJsonButton">
+              <i data-lucide="download"></i>
+              <span>导出 JSON</span>
+            </button>
+            <button class="button secondary" type="button" id="importJsonButton">
+              <i data-lucide="upload"></i>
+              <span>导入 JSON</span>
+            </button>
+            <button
+              class="button secondary"
+              type="button"
+              id="exportCsvSettingsButton"
+            >
+              <i data-lucide="sheet"></i>
+              <span>导出分瓶 CSV</span>
+            </button>
+            <button
+              class="button secondary"
+              type="button"
+              id="exportOriginalCsvSettingsButton"
+            >
+              <i data-lucide="sheet"></i>
+              <span>导出原瓶 CSV</span>
+            </button>
+          </div>
+        </section>
+        <section class="settings-section danger-zone">
+          <div>
+            <h3>示例与清理</h3>
+            <p>清除内置示例，或删除全部记录。</p>
+          </div>
+          <div class="settings-actions">
+            <button
+              class="button secondary"
+              type="button"
+              id="clearSamplesButton"
+            >
+              <i data-lucide="eraser"></i>
+              <span>清除示例数据</span>
+            </button>
+            <button class="button danger" type="button" id="clearAllButton">
+              <i data-lucide="trash-2"></i>
+              <span>删除全部记录</span>
+            </button>
+          </div>
+        </section>
+        <section class="settings-section">
+          <div>
+            <h3>存储状态</h3>
+            <p id="storageHealthText">正在检查服务。</p>
+          </div>
+        </section>
+        <section class="settings-section supabase-auth-section" id="supabaseAuthSection" hidden>
+          <div>
+            <h3>云端编辑账号</h3>
+            <p id="supabaseAuthStatus">未登录，只能查看。</p>
+          </div>
+          <div class="supabase-auth-form">
+            <input
+              id="supabaseEmail"
+              type="email"
+              autocomplete="username"
+              placeholder="学校邮箱"
+            />
+            <input
+              id="supabasePassword"
+              type="password"
+              autocomplete="current-password"
+              placeholder="密码"
+            />
+            <div class="settings-actions">
+              <button class="button secondary compact" type="button" id="supabaseSignInButton">
+                登录
+              </button>
+              <button class="button ghost compact" type="button" id="supabaseSignUpButton">
+                注册
+              </button>
+              <button class="button ghost compact" type="button" id="supabaseSignOutButton" hidden>
+                退出
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="settings-section" id="editTokenSettingsSection">
+          <div>
+            <h3>云端编辑口令</h3>
+            <p>公开部署后查看不需要口令，录入和修改需要实验室口令。</p>
+          </div>
+          <div class="settings-actions edit-token-actions">
+            <input
+              id="editTokenInput"
+              type="password"
+              autocomplete="off"
+              placeholder="输入编辑口令"
+            />
+            <button
+              class="button secondary compact"
+              type="button"
+              id="saveEditTokenButton"
+            >
+              保存
+            </button>
+            <button
+              class="button ghost compact"
+              type="button"
+              id="clearEditTokenButton"
+            >
+              清除
+            </button>
+          </div>
+        </section>
+      </div>
+    </dialog>
+
+    <dialog class="modal original-modal" id="originalDialog">
+      <form method="dialog" id="originalForm">
+        <div class="modal-header">
+          <div>
+            <span class="eyebrow">原瓶记录</span>
+            <h2 id="originalModalTitle">编辑原瓶</h2>
+          </div>
+          <button
+            class="icon-button"
+            type="button"
+            data-close-dialog="originalDialog"
+            aria-label="关闭"
+            title="关闭"
+          >
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="originalId" />
+          <section class="form-section">
+            <div class="form-section-heading">
+              <span>01</span>
+              <div>
+                <h3>采集信息</h3>
+                <p>原始采集瓶底账</p>
+              </div>
+            </div>
+            <div class="form-grid three-columns">
+              <label class="field">
+                <span>原瓶号 / 条形码</span>
+                <input id="originalBarcode" required autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>采集日期</span>
+                <input id="originalCollectionDate" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>采集人</span>
+                <input id="originalCollector" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>采集时段</span>
+                <input id="originalCollectionTime" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>采集方法</span>
+                <input id="originalMethod" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>国家</span>
+                <input id="originalCountry" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>省市</span>
+                <input id="originalProvince" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>区县</span>
+                <input id="originalCounty" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>地点</span>
+                <input id="originalLocality" autocomplete="off" />
+              </label>
+              <label class="field wide-2">
+                <span>小标签地点</span>
+                <input id="originalLabelLocality" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>生境</span>
+                <input id="originalHabitat" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>起点海拔</span>
+                <input id="originalElevation" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>经度 E</span>
+                <input id="originalLongitude" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>纬度 N</span>
+                <input id="originalLatitude" autocomplete="off" />
+              </label>
+            </div>
+          </section>
+          <section class="form-section">
+            <div class="form-section-heading">
+              <span>02</span>
+              <div>
+                <h3>保藏与位置</h3>
+                <p>原瓶保存方式和柜内位置</p>
+              </div>
+            </div>
+            <div class="form-grid three-columns">
+              <label class="field">
+                <span>保藏状态</span>
+                <input id="originalPreservationStatus" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>保藏地点</span>
+                <input id="originalPreservationLocation" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>保藏方式</span>
+                <input id="originalPreservationMethod" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>柜子</span>
+                <input id="originalCabinet" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>层</span>
+                <input id="originalShelf" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>盒</span>
+                <input id="originalBox" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>格位</span>
+                <input id="originalSlot" autocomplete="off" />
+              </label>
+              <label class="field wide-2">
+                <span>备注</span>
+                <textarea id="originalNotes" rows="3"></textarea>
+              </label>
+            </div>
+          </section>
+        </div>
+        <div class="modal-footer">
+          <button
+            class="button ghost"
+            type="button"
+            data-close-dialog="originalDialog"
+          >
+            取消
+          </button>
+          <button class="button primary" type="submit">
+            <i data-lucide="save"></i>
+            <span>保存原瓶</span>
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <datalist id="originalBottleOptions"></datalist>
+    <input
+      type="file"
+      id="jsonFileInput"
+      accept="application/json,.json"
+      hidden
+    />
+    <div id="printRoot" class="print-root" aria-hidden="true"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <noscript>
+      <div class="noscript">此页面需要启用 JavaScript。</div>
+    </noscript>
+  </body>
+</html>

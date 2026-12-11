@@ -1,0 +1,3428 @@
+"use strict";
+
+const STORAGE_KEY = "specimen-locator-state-v2";
+const EDIT_TOKEN_KEY = "diptera-collection-edit-token";
+
+const GROUP_META = {
+  CAL: {
+    short: "CAL",
+    name: "有瓣",
+    fullName: "有瓣蝇类",
+    latin: "Calyptratae",
+    family: "",
+    familyLatin: "",
+  },
+  PHO: {
+    short: "PHO",
+    name: "蚤蝇",
+    fullName: "蚤蝇科",
+    latin: "Phoridae",
+    family: "蚤蝇科",
+    familyLatin: "Phoridae",
+  },
+  ULI: {
+    short: "ULI",
+    name: "鼓翅蝇",
+    fullName: "鼓翅蝇类",
+    latin: "Ulidiidae",
+    family: "鼓翅蝇科",
+    familyLatin: "Ulidiidae",
+  },
+};
+
+const FAMILY_GROUPS = [
+  {
+    label: "蝇总科",
+    families: [
+      ["蝇科", "Muscidae"],
+      ["花蝇科", "Anthomyiidae"],
+      ["厕蝇科", "Fanniidae"],
+      ["粪蝇科", "Scathophagidae"],
+    ],
+  },
+  {
+    label: "狂蝇总科",
+    families: [
+      ["丽蝇科", "Calliphoridae"],
+      ["麻蝇科", "Sarcophagidae"],
+      ["寄蝇科", "Tachinidae"],
+      ["短角寄蝇科", "Rhinophoridae"],
+      ["狂蝇科", "Oestridae"],
+      ["皮蝇科", "Hypodermatidae"],
+      ["胃蝇科", "Gasterophilidae"],
+    ],
+  },
+  {
+    label: "虱蝇总科",
+    families: [
+      ["虱蝇科", "Hippoboscidae"],
+      ["蛛蝇科", "Nycteribiidae"],
+      ["蝠蝇科", "Streblidae"],
+    ],
+  },
+];
+
+const FAMILY_INDEX = new Map(
+  FAMILY_GROUPS.flatMap((group) =>
+    group.families.map(([name, latin]) => [name, latin]),
+  ),
+);
+
+const FAMILY_CODE_BY_LATIN = {
+  Muscidae: "MUSC",
+  Anthomyiidae: "ANTH",
+  Fanniidae: "FANN",
+  Scathophagidae: "SCAT",
+  Calliphoridae: "CALL",
+  Sarcophagidae: "SARC",
+  Tachinidae: "TACH",
+  Rhinophoridae: "RHIN",
+  Oestridae: "OEST",
+  Hypodermatidae: "HYPO",
+  Gasterophilidae: "GAST",
+  Hippoboscidae: "HIPP",
+  Nycteribiidae: "NYCT",
+  Streblidae: "STRE",
+  Phoridae: "PHO",
+  Ulidiidae: "ULI",
+  Pallopteridae: "PAL",
+};
+
+const FAMILY_CODE_BY_CN = {
+  蝇科: "MUSC",
+  花蝇科: "ANTH",
+  厕蝇科: "FANN",
+  粪蝇科: "SCAT",
+  丽蝇科: "CALL",
+  麻蝇科: "SARC",
+  寄蝇科: "TACH",
+  短角寄蝇科: "RHIN",
+  狂蝇科: "OEST",
+  皮蝇科: "HYPO",
+  胃蝇科: "GAST",
+  虱蝇科: "HIPP",
+  蛛蝇科: "NYCT",
+  蝠蝇科: "STRE",
+  蚤蝇科: "PHO",
+  鼓翅蝇科: "ULI",
+};
+
+const VIEW_META = {
+  dashboard: {
+    title: "总览",
+    subtitle: "原瓶、分瓶与存放位置",
+  },
+  originals: {
+    title: "原瓶库",
+    subtitle: "原始采集瓶底账",
+  },
+  bottles: {
+    title: "分瓶库",
+    subtitle: "挑拣后的固定瓶号与鉴定",
+  },
+  storage: {
+    title: "存放位置",
+    subtitle: "按柜、层和盒查看",
+  },
+  labels: {
+    title: "两签打印",
+    subtitle: "2.5 × 0.8 cm 采集签与定位签",
+  },
+};
+
+const STATUS_CLASS = {
+  待鉴定: "pending",
+  暂定: "provisional",
+  待复核: "review",
+  已确认: "verified",
+};
+
+const appState = {
+  originalBottles: [],
+  records: [],
+  activity: [],
+  meta: {},
+};
+
+let currentView = "dashboard";
+let filters = {
+  q: "",
+  group: "",
+  family: "",
+  status: "",
+  cabinet: "",
+};
+let originalFilters = {
+  q: "",
+  year: "",
+  status: "",
+  preservation: "",
+  province: "",
+};
+let activeRecordId = null;
+let activeOriginalId = null;
+let selectedForPrint = new Set();
+let labelPreviewId = null;
+let labelQueueFilter = "";
+let labelSourceFilter = "";
+let collapsedCabinets = new Set();
+let apiConnected = false;
+let editToken = "";
+let backendMode = "local";
+let supabaseClient = null;
+let supabaseUser = null;
+let supabaseStateId = "main";
+let saveChain = Promise.resolve();
+let toastTimer = null;
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+document.addEventListener("DOMContentLoaded", init);
+
+async function init() {
+  editToken = localStorage.getItem(EDIT_TOKEN_KEY) || "";
+  await initializeBackend();
+  bindEvents();
+  buildStaticFamilyControls();
+  await loadState();
+  const hashView = location.hash.replace("#", "");
+  setView(VIEW_META[hashView] ? hashView : "dashboard", false);
+  renderAll();
+  renderIcons();
+  document.documentElement.dataset.appReady = "true";
+}
+
+async function initializeBackend() {
+  const config = window.DIPTERA_CONFIG || {};
+  if (
+    config.supabaseUrl &&
+    config.supabaseAnonKey &&
+    window.supabase?.createClient
+  ) {
+    backendMode = "supabase";
+    supabaseStateId = config.stateId || "main";
+    supabaseClient = window.supabase.createClient(
+      config.supabaseUrl,
+      config.supabaseAnonKey,
+    );
+    $("#supabaseAuthSection").hidden = false;
+    $("#editTokenSettingsSection").hidden = true;
+    const {
+      data: { session },
+    } = await supabaseClient.auth.getSession();
+    supabaseUser = session?.user || null;
+    updateSupabaseAuthUI();
+    supabaseClient.auth.onAuthStateChange((_event, nextSession) => {
+      supabaseUser = nextSession?.user || null;
+      updateSupabaseAuthUI();
+      if (backendMode === "supabase" && supabaseUser) {
+        setConnection("connected", "云端可编辑");
+      }
+    });
+  } else {
+    backendMode = "local";
+    $("#supabaseAuthSection").hidden = true;
+    $("#editTokenSettingsSection").hidden = false;
+  }
+}
+
+function bindEvents() {
+  $$(".nav-item[data-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      setView(button.dataset.view);
+      closeMobileSidebar();
+    });
+  });
+
+  $$("[data-open-view]").forEach((button) => {
+    button.addEventListener("click", () => setView(button.dataset.openView));
+  });
+
+  $("#mobileMenuButton").addEventListener("click", () => {
+    document.body.classList.toggle("sidebar-open");
+  });
+
+  $("#addRecordButton").addEventListener("click", () => openRecordDialog());
+  $("#closeDrawerButton").addEventListener("click", closeDrawer);
+  $("#drawerScrim").addEventListener("click", () => {
+    closeDrawer();
+    closeMobileSidebar();
+  });
+
+  $("#globalSearch").addEventListener("input", (event) => {
+    const query = event.target.value.trim();
+    if (currentView === "bottles") {
+      filters.q = query;
+      renderBottleTable();
+    } else {
+      originalFilters.q = query;
+      if (currentView !== "originals") {
+        setView("originals");
+      } else {
+        renderOriginalTable();
+      }
+    }
+  });
+
+  $("#filterGroup").addEventListener("change", (event) => {
+    filters.group = event.target.value;
+    renderBottleTable();
+  });
+  $("#filterFamily").addEventListener("change", (event) => {
+    filters.family = event.target.value;
+    renderBottleTable();
+  });
+  $("#filterStatus").addEventListener("change", (event) => {
+    filters.status = event.target.value;
+    renderBottleTable();
+  });
+  $("#filterCabinet").addEventListener("change", (event) => {
+    filters.cabinet = event.target.value;
+    renderBottleTable();
+  });
+
+  $("#clearFiltersButton").addEventListener("click", clearFilters);
+  $("#filterOriginalYear").addEventListener("change", (event) => {
+    originalFilters.year = event.target.value;
+    renderOriginalTable();
+  });
+  $("#filterOriginalStatus").addEventListener("change", (event) => {
+    originalFilters.status = event.target.value;
+    renderOriginalTable();
+  });
+  $("#filterOriginalPreservation").addEventListener("change", (event) => {
+    originalFilters.preservation = event.target.value;
+    renderOriginalTable();
+  });
+  $("#filterOriginalProvince").addEventListener("change", (event) => {
+    originalFilters.province = event.target.value;
+    renderOriginalTable();
+  });
+  $("#clearOriginalFiltersButton").addEventListener(
+    "click",
+    clearOriginalFilters,
+  );
+  $("#bottleTableBody").addEventListener("click", handleBottleTableClick);
+  $("#bottleTableBody").addEventListener("change", handleBottleSelection);
+  $("#selectAllBottles").addEventListener("change", handleSelectAll);
+  $("#recentOriginalsBody").addEventListener(
+    "click",
+    handleOriginalLinkClick,
+  );
+  $("#pendingList").addEventListener("click", handleRecordLinkClick);
+  $("#originalTableBody").addEventListener(
+    "click",
+    handleOriginalTableClick,
+  );
+  $("#regionDistribution").addEventListener(
+    "click",
+    handleRegionDistributionClick,
+  );
+  $("#storageGrid").addEventListener("click", handleStorageGridClick);
+  $("#labelQueue").addEventListener("click", handleLabelQueueClick);
+  $("#labelQueue").addEventListener("change", handleLabelQueueChange);
+  $("#labelQueueSearch").addEventListener("input", (event) => {
+    labelQueueFilter = event.target.value.trim();
+    renderLabelQueue();
+  });
+  $("#labelSourceFilter").addEventListener("change", (event) => {
+    labelSourceFilter = event.target.value;
+    renderLabelQueue();
+  });
+  $("#addFilteredToQueueButton").addEventListener(
+    "click",
+    addFilteredToPrintQueue,
+  );
+  $("#clearLabelQueueButton").addEventListener("click", () => {
+    selectedForPrint.clear();
+    renderLabelView();
+    renderBottleTable();
+  });
+  $("#labelCopies").addEventListener("input", updateLabelPrintSummary);
+
+  $("#printSelectedButton").addEventListener("click", openSelectedInLabelView);
+  $("#printCurrentButton").addEventListener("click", () => {
+    const entity = getLabelEntity(labelPreviewId);
+    if (!entity) {
+      showToast("请先选择一条瓶记录");
+      return;
+    }
+    printEntities([entity], getLabelCopies());
+  });
+  $("#printQueueButton").addEventListener("click", () => {
+    const entities = getSelectedPrintEntities();
+    if (!entities.length) {
+      showToast("打印队列为空");
+      return;
+    }
+    printEntities(entities, getLabelCopies());
+  });
+
+  $("#quickExportButton").addEventListener("click", exportJson);
+  $("#exportJsonButton").addEventListener("click", exportJson);
+  $("#exportCsvButton").addEventListener("click", exportCsv);
+  $("#exportOriginalCsvButton").addEventListener("click", exportOriginalCsv);
+  $("#exportCsvSettingsButton").addEventListener("click", exportCsv);
+  $("#exportOriginalCsvSettingsButton").addEventListener(
+    "click",
+    exportOriginalCsv,
+  );
+  $("#importJsonButton").addEventListener("click", () =>
+    $("#jsonFileInput").click(),
+  );
+  $("#jsonFileInput").addEventListener("change", importJson);
+
+  $("#openSettingsButton").addEventListener("click", openSettings);
+  $("#saveEditTokenButton").addEventListener("click", saveEditToken);
+  $("#clearEditTokenButton").addEventListener("click", clearEditToken);
+  $("#supabaseSignInButton").addEventListener("click", supabaseSignIn);
+  $("#supabaseSignUpButton").addEventListener("click", supabaseSignUp);
+  $("#supabaseSignOutButton").addEventListener("click", supabaseSignOut);
+  $("#clearSamplesButton").addEventListener("click", clearSamples);
+  $("#clearAllButton").addEventListener("click", clearAllRecords);
+  $("#expandAllCabinetsButton").addEventListener(
+    "click",
+    toggleAllCabinets,
+  );
+
+  $("#recordForm").addEventListener("submit", handleRecordSubmit);
+  $("#originalForm").addEventListener("submit", handleOriginalSubmit);
+  $("#group").addEventListener("change", () => {
+    populateFamilySelect($("#group").value, "");
+    $("#familyLatin").value = "";
+    updateTaxonomyPreview();
+  });
+  $("#family").addEventListener("change", () => {
+    const latin = FAMILY_INDEX.get($("#family").value);
+    if (latin) {
+      $("#familyLatin").value = latin;
+    }
+    updateTaxonomyPreview();
+  });
+  [
+    "#genus",
+    "#subgenus",
+    "#speciesGroup",
+    "#species",
+    "#family",
+    "#subfamily",
+    "#rank",
+  ].forEach((selector) => {
+    $(selector).addEventListener("input", updateTaxonomyPreview);
+    $(selector).addEventListener("change", updateTaxonomyPreview);
+  });
+  ["#family", "#genus", "#genusChinese"].forEach((selector) => {
+    $(selector).addEventListener("input", () => {
+      $("#taxonVerified").checked = false;
+    });
+    $(selector).addEventListener("change", () => {
+      $("#taxonVerified").checked = false;
+    });
+  });
+  $("#generateBottleNoButton").addEventListener("click", generateBottleNo);
+  $("#originalBottle").addEventListener("change", syncOriginalBottleFields);
+
+  $$("[data-close-dialog]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const dialog = document.getElementById(button.dataset.closeDialog);
+      dialog?.close();
+    });
+  });
+
+  $$("dialog").forEach((dialog) => {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) {
+        dialog.close();
+      }
+    });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const target = event.target;
+    const isTyping =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement;
+    if (event.key === "/" && !isTyping) {
+      event.preventDefault();
+      $("#globalSearch").focus();
+    }
+    if (event.key === "Escape") {
+      closeDrawer();
+      closeMobileSidebar();
+    }
+  });
+
+  window.addEventListener("hashchange", () => {
+    const view = location.hash.replace("#", "");
+    if (VIEW_META[view]) {
+      setView(view, false);
+    }
+  });
+
+  window.addEventListener("afterprint", () => {
+    $("#printRoot").setAttribute("aria-hidden", "true");
+  });
+}
+
+function buildStaticFamilyControls() {
+  populateFamilySelect("CAL", "");
+}
+
+function populateFamilySelect(group, selectedValue) {
+  const select = $("#family");
+  if (!select) return;
+  const selected = selectedValue ?? select.value;
+  const options = ['<option value="">科待定</option>'];
+
+  if (group === "PHO") {
+    options.push('<optgroup label="蚤蝇">');
+    options.push('<option value="蚤蝇科">蚤蝇科 (Phoridae)</option>');
+    options.push("</optgroup>");
+  } else if (group === "ULI") {
+    options.push('<optgroup label="鼓翅蝇">');
+    options.push('<option value="鼓翅蝇科">鼓翅蝇科 (Ulidiidae)</option>');
+    options.push("</optgroup>");
+  } else {
+    FAMILY_GROUPS.forEach((familyGroup) => {
+      options.push(`<optgroup label="${escapeHtml(familyGroup.label)}">`);
+      familyGroup.families.forEach(([name, latin]) => {
+        options.push(
+          `<option value="${escapeHtml(name)}">${escapeHtml(name)} (${escapeHtml(latin)})</option>`,
+        );
+      });
+      options.push("</optgroup>");
+    });
+  }
+
+  if (
+    selected &&
+    !Array.from(select.options).some((option) => option.value === selected)
+  ) {
+    options.push(
+      `<option value="${escapeHtml(selected)}">${escapeHtml(selected)}</option>`,
+    );
+  }
+
+  select.innerHTML = options.join("");
+  select.value = selected || "";
+  if (select.value !== (selected || "")) {
+    select.value = "";
+  }
+}
+
+async function loadState() {
+  if (backendMode === "supabase") {
+    await loadSupabaseState();
+    return;
+  }
+  try {
+    const response = await fetch("/api/state", { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const payload = await response.json();
+    replaceState(payload);
+    apiConnected = true;
+    setConnection("connected", "数据服务已连接");
+    writeLocalBackup();
+    return;
+  } catch (error) {
+    apiConnected = false;
+    setConnection("offline", "仅浏览器本地");
+  }
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      replaceState(JSON.parse(raw));
+      return;
+    }
+  } catch (error) {
+    console.warn("读取本地备份失败", error);
+  }
+
+  replaceState({
+    records: [],
+    activity: [],
+    meta: { version: 2, updatedAt: new Date().toISOString() },
+  });
+}
+
+async function loadSupabaseState() {
+  try {
+    const { data, error } = await supabaseClient
+      .from("app_state")
+      .select("data")
+      .eq("id", supabaseStateId)
+      .maybeSingle();
+    if (error) throw error;
+    replaceState(
+      data?.data || {
+        records: [],
+        originalBottles: [],
+        activity: [],
+        meta: {
+          version: 4,
+          name: "沈阳大学生命科学与工程学院双翅目标本库",
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    );
+    apiConnected = true;
+    setConnection(
+      "connected",
+      supabaseUser ? "云端可编辑" : "云端只读",
+    );
+    writeLocalBackup();
+  } catch (error) {
+    console.error("读取 Supabase 数据失败", error);
+    apiConnected = false;
+    setConnection("offline", "云端读取失败");
+    showToast(`云端读取失败：${error.message}`);
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) replaceState(JSON.parse(raw));
+  }
+}
+
+function replaceState(nextState) {
+  appState.originalBottles = Array.isArray(nextState?.originalBottles)
+    ? nextState.originalBottles
+    : [];
+  appState.records = Array.isArray(nextState?.records)
+    ? nextState.records
+    : [];
+  appState.activity = Array.isArray(nextState?.activity)
+    ? nextState.activity
+    : [];
+  appState.meta = nextState?.meta && typeof nextState.meta === "object"
+    ? nextState.meta
+    : {};
+  pruneSelections();
+}
+
+function persistState(message = "") {
+  appState.meta.updatedAt = new Date().toISOString();
+  writeLocalBackup();
+  setConnection(apiConnected ? "connected" : "offline", "保存中");
+
+  saveChain = saveChain
+    .then(async () => {
+      if (backendMode === "supabase") {
+        if (!supabaseUser) {
+          setConnection("offline", "需要登录云端账号");
+          showToast("请先在数据与设置中登录云端编辑账号");
+          throw new Error("Supabase authentication required");
+        }
+        const { error } = await supabaseClient.from("app_state").upsert(
+          {
+            id: supabaseStateId,
+            data: appState,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "id" },
+        );
+        if (error) throw error;
+        setConnection("connected", message || "云端已保存");
+        return;
+      }
+      if (!apiConnected) {
+        setConnection("offline", "已保存到本地");
+        return;
+      }
+      const response = await fetch("/api/state", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(editToken ? { "x-edit-token": editToken } : {}),
+        },
+        body: JSON.stringify(appState),
+      });
+      if (response.status === 401) {
+        setConnection("offline", "需要编辑口令");
+        showToast("编辑口令不正确，请在数据与设置中填写");
+        throw new Error("Unauthorized");
+      }
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setConnection("connected", message || "已保存");
+    })
+    .catch((error) => {
+      console.warn("保存服务数据失败", error);
+      if (backendMode === "supabase") {
+        setConnection("offline", "云端未保存");
+        showToast("云端保存失败，本次改动已在浏览器中备份");
+      } else {
+        apiConnected = false;
+        setConnection("offline", "已保存到本地");
+        showToast("服务暂不可用，本次改动已保存在浏览器");
+      }
+    });
+
+  return saveChain;
+}
+
+function writeLocalBackup() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+  } catch (error) {
+    console.warn("写入本地备份失败", error);
+  }
+}
+
+function setConnection(type, label) {
+  const dot = $("#connectionDot");
+  dot.classList.remove("connected", "offline");
+  if (type === "connected") dot.classList.add("connected");
+  if (type === "offline") dot.classList.add("offline");
+  $("#saveStatus").textContent = label;
+  updateStorageHealth();
+}
+
+function updateStorageHealth() {
+  const text = $("#storageHealthText");
+  if (!text) return;
+  if (backendMode === "supabase") {
+    text.textContent = supabaseUser
+      ? "已连接 Supabase 云端数据库，当前账号可以修改数据。"
+      : "正在查看 Supabase 云端数据库；登录编辑账号后才能修改。";
+    return;
+  }
+  text.textContent = apiConnected
+    ? "正在使用项目内 JSON 数据文件，同一局域网设备也可访问。"
+    : "当前仅使用浏览器本地备份；导出 JSON 可迁移到其他电脑。";
+}
+
+function setView(view, updateHash = true) {
+  if (!VIEW_META[view]) return;
+  currentView = view;
+  $$(".view").forEach((section) => {
+    section.classList.toggle("active", section.id === `view-${view}`);
+  });
+  $$(".nav-item[data-view]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.view === view);
+  });
+  $("#viewTitle").textContent = VIEW_META[view].title;
+  $("#viewSubtitle").textContent = VIEW_META[view].subtitle;
+  $("#globalSearch").value =
+    view === "originals" ? originalFilters.q : filters.q;
+  $("#globalSearch").placeholder =
+    view === "originals"
+      ? "搜原瓶号、采集地、生境"
+      : "搜瓶号、分类、位置";
+  if (updateHash) {
+    history.replaceState(null, "", `#${view}`);
+  }
+  if (view === "labels") {
+    renderLabelView();
+  }
+  renderIcons();
+}
+
+function renderAll() {
+  pruneSelections();
+  renderStats();
+  renderRecentOriginals();
+  renderRegionDistribution();
+  renderPendingRecords();
+  renderFilterOptions();
+  renderOriginalFilterOptions();
+  renderOriginalTable();
+  renderBottleTable();
+  renderStorageView();
+  renderLabelView();
+  updateLabelPrintSummary();
+  renderOriginalDatalist();
+  updateStorageHealth();
+  renderIcons();
+}
+
+function renderStats() {
+  const originals = appState.originalBottles;
+  const records = appState.records;
+  const missingOriginals = originals.filter(
+    (record) => record.status === "待补录",
+  ).length;
+  const pendingCount =
+    missingOriginals +
+    records.filter(
+      (record) => record.detStatus !== "已确认",
+    ).length;
+  const locationSet = new Set(
+    [...originals, ...records].map(getAnyLocationLabel).filter(Boolean),
+  );
+  const cabinets = new Set(
+    [...originals, ...records].map((record) => record.cabinet).filter(Boolean),
+  );
+
+  $("#metricTotal").textContent = originals.length;
+  const yearCounts = countBy(originals, (record) => record.year || inferYear(record.bottleNo));
+  $("#metricTotalDetail").textContent = ["2024", "2025", "2026"]
+    .map((year) => `${year} ${yearCounts.get(year) || 0}`)
+    .join(" · ");
+  $("#metricSpecies").textContent = records.length;
+  $("#metricSpeciesDetail").textContent =
+    `${records.filter((record) => getEffectiveRank(record) === "种").length} 条定到种`;
+  $("#metricPending").textContent = pendingCount;
+  $("#metricLocations").textContent = locationSet.size;
+  $("#metricCabinets").textContent = `${cabinets.size} 个柜`;
+}
+
+function renderRecentOriginals() {
+  const body = $("#recentOriginalsBody");
+  const records = [...appState.originalBottles]
+    .sort((a, b) =>
+      String(b.bottleNo).localeCompare(String(a.bottleNo), "zh-CN", {
+        numeric: true,
+      }),
+    )
+    .slice(0, 5);
+
+  if (!records.length) {
+    body.innerHTML = `
+      <tr>
+        <td colspan="4">
+          ${emptyStateHtml("archive-restore", "还没有原瓶数据", "导入采集记录后会出现在这里")}
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  body.innerHTML = records
+    .map(
+      (record) => `
+        <tr>
+          <td>
+            <button class="recent-link" type="button" data-open-original="${escapeHtml(record.id)}">
+              ${escapeHtml(record.bottleNo)}
+            </button>
+          </td>
+          <td>${escapeHtml(record.collectionDate || "—")}</td>
+          <td>
+            <span class="taxon-name">${escapeHtml(record.locality || record.labelLocality || "地点未填写")}</span>
+            <span class="taxon-subline">${escapeHtml([record.province, record.county].filter(Boolean).join(" · ") || "—")}</span>
+          </td>
+          <td>
+            <span class="status-chip ${originalStatusClass(record.status)}">${escapeHtml(record.status || "原瓶")}</span>
+          </td>
+        </tr>
+      `,
+    )
+    .join("");
+}
+
+function renderRegionDistribution() {
+  const container = $("#regionDistribution");
+  const counts = countBy(
+    appState.originalBottles,
+    (record) => record.province || "未填写",
+  );
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  if (!rows.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <i data-lucide="map"></i>
+        <span>还没有地区数据</span>
+      </div>
+    `;
+    return;
+  }
+  const max = Math.max(...rows.map(([, count]) => count));
+  container.innerHTML = rows
+    .slice(0, 7)
+    .map(
+      ([province, count]) => `
+        <button class="distribution-item distribution-button" type="button" data-region="${escapeHtml(province === "未填写" ? "__missing__" : province)}">
+          <div class="distribution-meta">
+            <strong>${escapeHtml(province)}</strong>
+            <span>${count} 瓶</span>
+          </div>
+          <div class="distribution-bar">
+            <span style="width:${Math.max(8, (count / max) * 100)}%"></span>
+          </div>
+        </button>
+      `,
+    )
+    .join("");
+}
+
+function renderPendingRecords() {
+  const missingOriginals = appState.originalBottles
+    .filter((record) => record.status === "待补录")
+    .sort((a, b) =>
+      String(a.bottleNo).localeCompare(String(b.bottleNo), "zh-CN", {
+        numeric: true,
+      }),
+    )
+    .map((record) => ({
+      kind: "original",
+      id: record.id,
+      code: record.bottleNo,
+      detail: "原瓶 · 采集信息待补录",
+      at: record.updatedAt,
+    }));
+  const pendingChildren = appState.records
+    .filter(
+    (record) => record.detStatus !== "已确认",
+    )
+    .sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt))
+    .map((record) => ({
+      kind: "record",
+      id: record.id,
+      code: record.bottleNo,
+      detail: `${getTaxonTitleText(record)} · ${record.detStatus}`,
+      at: record.updatedAt,
+    }));
+  const items = [...missingOriginals, ...pendingChildren];
+  $("#pendingCountBadge").textContent = items.length;
+  const list = $("#pendingList");
+
+  if (!items.length) {
+    list.innerHTML = emptyStateHtml(
+      "circle-check-big",
+      "没有待处理记录",
+      "当前记录都已确认",
+    );
+    return;
+  }
+
+  list.innerHTML = items
+    .slice(0, 6)
+    .map(
+      (item) => `
+        <div class="pending-item">
+          <button type="button" ${item.kind === "original" ? `data-open-original="${escapeHtml(item.id)}"` : `data-open-record="${escapeHtml(item.id)}"`}>
+            <span class="pending-code">${escapeHtml(item.code)}</span>
+            <span class="pending-taxon">${escapeHtml(item.detail)}</span>
+          </button>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function renderFilterOptions() {
+  renderSelectOptions(
+    $("#filterFamily"),
+    uniqueSorted(appState.records.map((record) => record.family)),
+    "全部",
+    filters.family,
+  );
+  renderSelectOptions(
+    $("#filterCabinet"),
+    uniqueSorted(appState.records.map((record) => record.cabinet)),
+    "全部",
+    filters.cabinet,
+  );
+  $("#filterGroup").value = filters.group;
+  $("#filterStatus").value = filters.status;
+  if (currentView !== "originals") {
+    $("#globalSearch").value = filters.q;
+  }
+}
+
+function renderSelectOptions(select, values, placeholder, selected) {
+  select.innerHTML = [
+    `<option value="">${escapeHtml(placeholder)}</option>`,
+    ...values.map(
+      (value) =>
+        `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`,
+    ),
+  ].join("");
+  select.value = selected || "";
+}
+
+function renderOriginalFilterOptions() {
+  renderSelectOptions(
+    $("#filterOriginalYear"),
+    uniqueSorted(
+      appState.originalBottles.map(
+        (record) => record.year || inferYear(record.bottleNo),
+      ),
+    ),
+    "全部",
+    originalFilters.year,
+  );
+  renderSelectOptions(
+    $("#filterOriginalPreservation"),
+    uniqueSorted(
+      appState.originalBottles.map((record) => record.preservationStatus),
+    ),
+    "全部",
+    originalFilters.preservation,
+  );
+  renderSelectOptions(
+    $("#filterOriginalProvince"),
+    uniqueSorted(appState.originalBottles.map((record) => record.province)),
+    "全部",
+    originalFilters.province,
+  );
+  $("#filterOriginalStatus").value = originalFilters.status;
+  if (currentView === "originals") {
+    $("#globalSearch").value = originalFilters.q;
+  }
+}
+
+function renderOriginalDatalist() {
+  $("#originalBottleOptions").innerHTML = appState.originalBottles
+    .map(
+      (record) =>
+        `<option value="${escapeHtml(record.bottleNo)}">${escapeHtml(
+          [record.collectionDate, record.locality].filter(Boolean).join(" · "),
+        )}</option>`,
+    )
+    .join("");
+}
+
+function getFilteredOriginals() {
+  const query = originalFilters.q.toLowerCase();
+  return appState.originalBottles
+    .filter((record) => {
+      if (
+        originalFilters.year &&
+        (record.year || inferYear(record.bottleNo)) !== originalFilters.year
+      ) {
+        return false;
+      }
+      if (originalFilters.status && record.status !== originalFilters.status) {
+        return false;
+      }
+      if (
+        originalFilters.preservation &&
+        record.preservationStatus !== originalFilters.preservation
+      ) {
+        return false;
+      }
+      if (originalFilters.province === "__missing__") {
+        if (record.province) return false;
+      } else if (
+        originalFilters.province &&
+        record.province !== originalFilters.province
+      ) {
+        return false;
+      }
+      if (query && !originalSearchText(record).includes(query)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) =>
+      String(a.bottleNo).localeCompare(String(b.bottleNo), "zh-CN", {
+        numeric: true,
+      }),
+    );
+}
+
+function renderOriginalTable() {
+  const body = $("#originalTableBody");
+  if (!body) return;
+  const records = getFilteredOriginals();
+  const missing = records.filter((record) => record.status === "待补录").length;
+  $("#originalResultCount").textContent = records.length;
+  $("#originalMissingNote").hidden = missing === 0;
+  $("#originalMissingNote").textContent = `${missing} 条待补录`;
+
+  if (!records.length) {
+    body.innerHTML = `
+      <tr>
+        <td colspan="8">
+          ${emptyStateHtml("archive-restore", "没有匹配原瓶", "调整筛选条件")}
+        </td>
+      </tr>
+    `;
+    renderIcons();
+    return;
+  }
+
+  body.innerHTML = records
+    .map(
+      (record) => `
+        <tr class="original-row ${record.status === "待补录" ? "missing" : ""}" data-original-id="${escapeHtml(record.id)}">
+          <td>
+            <span class="bottle-code">${escapeHtml(record.bottleNo)}</span>
+            <span class="bottle-original">来源 ${escapeHtml(record.sourceSheet || "Sheet1")} · 第 ${escapeHtml(record.sourceRow || "—")} 行</span>
+          </td>
+          <td>${escapeHtml(record.collectionDate || "—")}</td>
+          <td>${escapeHtml(record.collector || "—")}</td>
+          <td>
+            <span class="original-place">${escapeHtml(record.province || "—")}</span>
+            <span class="original-habitat">${escapeHtml(record.county || "—")}</span>
+          </td>
+          <td>
+            <span class="original-place">${escapeHtml(record.locality || record.labelLocality || "—")}</span>
+            <span class="original-habitat">${escapeHtml(record.habitat || "生境未填写")}</span>
+          </td>
+          <td>
+            <span class="status-chip ${record.preservationStatus ? "verified" : "pending"}">
+              ${escapeHtml(record.preservationStatus || "未填写")}
+            </span>
+          </td>
+          <td>
+            <span class="status-chip ${originalStatusClass(record.status)}">
+              ${escapeHtml(record.status || "原瓶")}
+            </span>
+          </td>
+          <td class="action-column">
+            <div class="row-actions">
+              <button class="icon-button" type="button" data-original-action="edit" data-id="${escapeHtml(record.id)}" title="编辑原瓶" aria-label="编辑原瓶">
+                <i data-lucide="pencil"></i>
+              </button>
+              <button class="icon-button" type="button" data-original-action="print" data-id="${escapeHtml(record.id)}" title="打印两签" aria-label="打印两签">
+                <i data-lucide="printer"></i>
+              </button>
+              <button class="icon-button" type="button" data-original-action="split" data-id="${escapeHtml(record.id)}" title="从这瓶分瓶" aria-label="从这瓶分瓶">
+                <i data-lucide="split"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `,
+    )
+    .join("");
+  renderIcons();
+}
+
+function handleOriginalTableClick(event) {
+  const action = event.target.closest("[data-original-action]");
+  if (action) {
+    const record = getOriginal(action.dataset.id);
+    if (!record) return;
+    if (action.dataset.originalAction === "edit") {
+      openOriginalDialog(record);
+    }
+    if (action.dataset.originalAction === "print") {
+      printRecords([record]);
+    }
+    if (action.dataset.originalAction === "split") {
+      startChildFromOriginal(record);
+    }
+    return;
+  }
+  const row = event.target.closest("tr[data-original-id]");
+  if (row) {
+    openOriginalDetail(row.dataset.originalId);
+  }
+}
+
+function handleOriginalLinkClick(event) {
+  const button = event.target.closest("[data-open-original]");
+  if (!button) return;
+  openOriginalDetail(button.dataset.openOriginal);
+}
+
+function handleRegionDistributionClick(event) {
+  const button = event.target.closest("[data-region]");
+  if (!button) return;
+  originalFilters.province = button.dataset.region || "";
+  originalFilters.q = "";
+  setView("originals");
+  renderOriginalFilterOptions();
+  renderOriginalTable();
+}
+
+function clearOriginalFilters() {
+  originalFilters = {
+    q: "",
+    year: "",
+    status: "",
+    preservation: "",
+    province: "",
+  };
+  renderOriginalFilterOptions();
+  renderOriginalTable();
+}
+
+function getFilteredRecords() {
+  const query = filters.q.toLowerCase();
+  return appState.records
+    .filter((record) => {
+      if (filters.group && record.group !== filters.group) return false;
+      if (filters.family && record.family !== filters.family) return false;
+      if (filters.status && record.detStatus !== filters.status) return false;
+      if (filters.cabinet && record.cabinet !== filters.cabinet) return false;
+      if (query && !recordSearchText(record).includes(query)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const byBottle = String(a.bottleNo).localeCompare(String(b.bottleNo), "zh-CN", {
+        numeric: true,
+      });
+      return byBottle || toMillis(b.updatedAt) - toMillis(a.updatedAt);
+    });
+}
+
+function renderBottleTable() {
+  const body = $("#bottleTableBody");
+  const records = getFilteredRecords();
+  $("#bottleResultCount").textContent = records.length;
+  const hasSamples = appState.records.some((record) => record.isSample);
+  $("#sampleNote").hidden = !hasSamples;
+  $("#selectedCount").textContent = [...selectedForPrint].filter((key) =>
+    key.startsWith("record:"),
+  ).length;
+
+  if (!records.length) {
+    body.innerHTML = `
+      <tr>
+        <td colspan="8">
+          ${emptyStateHtml("search-x", "没有匹配记录", "调整筛选条件或新增瓶子")}
+        </td>
+      </tr>
+    `;
+    $("#selectAllBottles").checked = false;
+    renderIcons();
+    return;
+  }
+
+  body.innerHTML = records
+    .map((record) => {
+      const selected = selectedForPrint.has(labelEntityKey("record", record.id));
+      return `
+        <tr class="${selected ? "selected" : ""}" data-record-id="${escapeHtml(record.id)}">
+          <td class="check-column">
+            <input
+              type="checkbox"
+              data-select-record="${escapeHtml(record.id)}"
+              ${selected ? "checked" : ""}
+              aria-label="选择 ${escapeHtml(record.bottleNo)}"
+            />
+          </td>
+          <td>
+            <span class="bottle-code">${escapeHtml(record.bottleNo)}</span>
+            <span class="bottle-original">原瓶 ${escapeHtml(record.originalBottle || "—")}</span>
+          </td>
+          <td>
+            <span class="group-chip ${record.group.toLowerCase()}">${escapeHtml(record.group)}</span>
+            <span class="family-line">${escapeHtml(record.family || groupDisplayName(record.group))}</span>
+          </td>
+          <td>
+            <span class="taxon-name">${getTaxonTitleHtml(record)}</span>
+            <span class="taxon-subline">${escapeHtml(getEffectiveRank(record))}</span>
+          </td>
+          <td>
+            <span class="location-text">
+              <i data-lucide="map-pin"></i>
+              ${escapeHtml(getLocationLabel(record))}
+            </span>
+          </td>
+          <td>
+            <span class="status-chip ${statusClass(record.detStatus)}">
+              ${escapeHtml(record.detStatus || "待鉴定")}
+            </span>
+          </td>
+          <td>${escapeHtml(formatShortDate(record.updatedAt))}</td>
+          <td class="action-column">
+            <div class="row-actions">
+              <button class="icon-button" type="button" data-action="edit" data-id="${escapeHtml(record.id)}" title="编辑" aria-label="编辑">
+                <i data-lucide="pencil"></i>
+              </button>
+              <button class="icon-button" type="button" data-action="split" data-id="${escapeHtml(record.id)}" title="继续分瓶" aria-label="继续分瓶">
+                <i data-lucide="split"></i>
+              </button>
+              <button class="icon-button" type="button" data-action="print" data-id="${escapeHtml(record.id)}" title="打印两签" aria-label="打印两签">
+                <i data-lucide="printer"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  const allSelected = records.every((record) =>
+    selectedForPrint.has(labelEntityKey("record", record.id)),
+  );
+  $("#selectAllBottles").checked = allSelected;
+  renderIcons();
+}
+
+function handleBottleTableClick(event) {
+  const actionButton = event.target.closest("[data-action]");
+  if (actionButton) {
+    const record = getRecord(actionButton.dataset.id);
+    if (!record) return;
+    if (actionButton.dataset.action === "edit") {
+      openRecordDialog(record);
+    }
+    if (actionButton.dataset.action === "split") {
+      startChildFromRecord(record);
+    }
+    if (actionButton.dataset.action === "print") {
+      selectedForPrint.add(labelEntityKey("record", record.id));
+      labelPreviewId = labelEntityKey("record", record.id);
+      setView("labels");
+      renderLabelView();
+      renderBottleTable();
+    }
+    return;
+  }
+
+  if (event.target.closest("input")) return;
+  const row = event.target.closest("tr[data-record-id]");
+  if (row) {
+    openDetail(row.dataset.recordId);
+  }
+}
+
+function handleBottleSelection(event) {
+  const checkbox = event.target.closest("[data-select-record]");
+  if (!checkbox) return;
+  const id = checkbox.dataset.selectRecord;
+  if (checkbox.checked) {
+    selectedForPrint.add(labelEntityKey("record", id));
+    labelPreviewId = labelEntityKey("record", id);
+  } else {
+    selectedForPrint.delete(labelEntityKey("record", id));
+  }
+  renderBottleTable();
+  renderLabelView();
+}
+
+function handleSelectAll(event) {
+  const records = getFilteredRecords();
+  if (event.target.checked) {
+    records.forEach((record) =>
+      selectedForPrint.add(labelEntityKey("record", record.id)),
+    );
+    if (records[0]) {
+      labelPreviewId = labelEntityKey("record", records[0].id);
+    }
+  } else {
+    records.forEach((record) =>
+      selectedForPrint.delete(labelEntityKey("record", record.id)),
+    );
+  }
+  renderBottleTable();
+  renderLabelView();
+}
+
+function clearFilters() {
+  filters = { q: "", group: "", family: "", status: "", cabinet: "" };
+  renderFilterOptions();
+  renderBottleTable();
+}
+
+function renderStorageView() {
+  const grid = $("#storageGrid");
+  const records = appState.records;
+  const cabinets = groupRecords(records, (record) => record.cabinet || "未定位");
+  const sorted = [...cabinets.entries()].sort((a, b) => {
+    if (a[0] === "未定位") return 1;
+    if (b[0] === "未定位") return -1;
+    return a[0].localeCompare(b[0], "zh-CN", { numeric: true });
+  });
+
+  $("#storageSummary").innerHTML = `
+    <span><strong>${cabinets.size}</strong> 个柜区</span>
+    <span><strong>${uniqueSorted(records.map(getLocationLabel)).length}</strong> 个格位</span>
+    <span><strong>${records.length}</strong> 个瓶记录</span>
+  `;
+  $("#expandAllCabinetsButton").classList.toggle(
+    "active",
+    collapsedCabinets.size > 0,
+  );
+  $("#expandAllCabinetsButton span").textContent =
+    collapsedCabinets.size > 0 ? "展开全部" : "收起全部";
+
+  if (!sorted.length) {
+    grid.innerHTML = emptyStateHtml(
+      "archive",
+      "还没有存放位置",
+      "新增瓶记录后即可按柜子查看",
+    );
+    return;
+  }
+
+  grid.innerHTML = sorted
+    .map(([cabinet, cabinetRecords]) => {
+      const collapsed = collapsedCabinets.has(cabinet);
+      const locations = groupRecords(
+        cabinetRecords,
+        (record) =>
+          `${record.shelf || "层未填"} / ${record.box || "盒未填"}`,
+      );
+      const rows = [...locations.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0], "zh-CN", { numeric: true }))
+        .map(
+          ([location, locationRecords]) => `
+            <div class="storage-row">
+              <button
+                type="button"
+                data-storage-cabinet="${escapeHtml(cabinet)}"
+                data-storage-location="${escapeHtml(location)}"
+              >
+                <strong>${escapeHtml(location)}</strong>
+                <span>${escapeHtml(
+                  uniqueSorted(locationRecords.map((record) => record.family))
+                    .filter(Boolean)
+                    .join("、") || "分类待定",
+                )}</span>
+              </button>
+              <span class="storage-count">${locationRecords.length} 瓶</span>
+            </div>
+          `,
+        )
+        .join("");
+
+      return `
+        <article class="storage-card">
+          <div class="storage-card-header">
+            <div class="storage-card-title">
+              <span><i data-lucide="archive"></i></span>
+              <div>
+                <h3>${escapeHtml(cabinet)}</h3>
+                <p>${locations.size} 个层/盒位置</p>
+              </div>
+            </div>
+            <button
+              class="icon-button"
+              type="button"
+              data-toggle-cabinet="${escapeHtml(cabinet)}"
+              aria-label="${collapsed ? "展开" : "收起"}${escapeHtml(cabinet)}"
+              title="${collapsed ? "展开" : "收起"}"
+            >
+              <i data-lucide="${collapsed ? "chevron-down" : "chevron-up"}"></i>
+            </button>
+          </div>
+          <div class="storage-card-body" ${collapsed ? "hidden" : ""}>
+            ${rows}
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  renderIcons();
+}
+
+function handleStorageGridClick(event) {
+  const toggle = event.target.closest("[data-toggle-cabinet]");
+  if (toggle) {
+    const cabinet = toggle.dataset.toggleCabinet;
+    if (collapsedCabinets.has(cabinet)) {
+      collapsedCabinets.delete(cabinet);
+    } else {
+      collapsedCabinets.add(cabinet);
+    }
+    renderStorageView();
+    return;
+  }
+  const locationButton = event.target.closest("[data-storage-cabinet]");
+  if (!locationButton) return;
+  filters.cabinet = locationButton.dataset.storageCabinet;
+  filters.q = locationButton.dataset.storageLocation;
+  setView("bottles");
+  renderFilterOptions();
+  renderBottleTable();
+}
+
+function toggleAllCabinets() {
+  const cabinets = uniqueSorted(appState.records.map((record) => record.cabinet));
+  if (collapsedCabinets.size) {
+    collapsedCabinets = new Set();
+  } else {
+    collapsedCabinets = new Set(cabinets);
+  }
+  renderStorageView();
+}
+
+function renderLabelView() {
+  renderLabelQueue();
+  renderLabelPreview();
+}
+
+function renderLabelQueue() {
+  const queue = $("#labelQueue");
+  if (!queue) return;
+  const entities = getFilteredLabelEntities();
+
+  $("#labelSourceFilter").value = labelSourceFilter;
+  $("#labelQueueCount").textContent = selectedForPrint.size;
+  updateLabelPrintSummary();
+  if (!entities.length) {
+    queue.innerHTML = emptyStateHtml("tags", "没有匹配记录", "调整来源或搜索条件");
+    return;
+  }
+
+  queue.innerHTML = entities
+    .map(
+      (entity) => `
+        <div class="queue-item ${entity.key === labelPreviewId ? "active" : ""}">
+          <input
+            type="checkbox"
+            data-queue-select="${escapeHtml(entity.key)}"
+            ${selectedForPrint.has(entity.key) ? "checked" : ""}
+            aria-label="加入打印队列 ${escapeHtml(entity.record.bottleNo)}"
+          />
+          <button type="button" data-queue-preview="${escapeHtml(entity.key)}">
+            <span class="queue-code">
+              <span class="queue-type ${entity.kind}">${entity.kind === "original" ? "原瓶" : "分瓶"}</span>
+              ${escapeHtml(entity.record.bottleNo)}
+            </span>
+            <span class="queue-taxon">
+              ${escapeHtml(
+                entity.kind === "original"
+                  ? `${entity.record.status || "原瓶"} · ${entity.record.collectionDate || "日期未填"}`
+                  : `${getTaxonTitleText(entity.record)} · ${entity.record.detStatus || "待鉴定"}`,
+              )}
+            </span>
+          </button>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function handleLabelQueueChange(event) {
+  const checkbox = event.target.closest("[data-queue-select]");
+  if (!checkbox) return;
+  if (checkbox.checked) {
+    selectedForPrint.add(checkbox.dataset.queueSelect);
+    labelPreviewId = checkbox.dataset.queueSelect;
+  } else {
+    selectedForPrint.delete(checkbox.dataset.queueSelect);
+  }
+  renderLabelView();
+  renderBottleTable();
+}
+
+function handleLabelQueueClick(event) {
+  const button = event.target.closest("[data-queue-preview]");
+  if (!button) return;
+  labelPreviewId = button.dataset.queuePreview;
+  renderLabelView();
+}
+
+function renderLabelPreview() {
+  if (!labelPreviewId || !getLabelEntity(labelPreviewId)) {
+    labelPreviewId =
+      getSelectedPrintEntities()[0]?.key ||
+      getAllLabelEntities()[0]?.key ||
+      null;
+  }
+  const entity = getLabelEntity(labelPreviewId);
+  const stage = $("#labelPreviewStage");
+  const notice = $("#labelPreviewNotice");
+  if (!stage) return;
+  if (!entity) {
+    notice.hidden = true;
+    $("#labelPreviewCaption").textContent = "选择一条瓶记录";
+    stage.innerHTML = `
+      <div class="label-empty">
+        <div>
+          <p>没有可预览的标签</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+  if (entity.kind === "original") {
+    notice.hidden = false;
+    notice.textContent =
+      "当前是原瓶。原瓶只打印采集签；从原瓶分出类群并填写科后，才会生成“采集号-粗分类-科”的定位签。";
+    $("#labelPreviewCaption").textContent =
+      `${entity.record.bottleNo} · 原瓶 · 采集签 1 张 · 25 × 8 mm`;
+  } else {
+    const issue = getLabelValidationIssue(entity.record);
+    notice.hidden = !issue;
+    notice.textContent = issue;
+    $("#labelPreviewCaption").textContent = issue
+      ? `${entity.record.bottleNo} · 定位签待核对`
+      : `${entity.record.bottleNo} · 分瓶 · 25 × 8 mm × 2`;
+  }
+  stage.innerHTML = buildPrintSet(entity.record);
+  fitLabelText(stage);
+  renderIcons();
+}
+
+function labelEntityKey(kind, id) {
+  return `${kind}:${id}`;
+}
+
+function getLabelEntity(key) {
+  const [kind, ...idParts] = String(key || "").split(":");
+  const id = idParts.join(":");
+  if (kind === "original") {
+    const record = getOriginal(id);
+    return record
+      ? { key: labelEntityKey("original", id), kind: "original", record }
+      : null;
+  }
+  if (kind === "record") {
+    const record = getRecord(id);
+    return record
+      ? { key: labelEntityKey("record", id), kind: "record", record }
+      : null;
+  }
+  return null;
+}
+
+function getAllLabelEntities() {
+  return [
+    ...appState.originalBottles.map((record) => ({
+      key: labelEntityKey("original", record.id),
+      kind: "original",
+      record,
+    })),
+    ...appState.records.map((record) => ({
+      key: labelEntityKey("record", record.id),
+      kind: "record",
+      record,
+    })),
+  ].sort((a, b) =>
+    String(a.record.bottleNo).localeCompare(String(b.record.bottleNo), "zh-CN", {
+      numeric: true,
+    }),
+  );
+}
+
+function getFilteredLabelEntities() {
+  const query = labelQueueFilter.toLowerCase();
+  return getAllLabelEntities().filter((entity) => {
+    if (labelSourceFilter && entity.kind !== labelSourceFilter) {
+      return false;
+    }
+    if (!query) return true;
+    return (
+      entity.kind === "original"
+        ? originalSearchText(entity.record)
+        : recordSearchText(entity.record)
+    ).includes(query);
+  });
+}
+
+function getSelectedPrintEntities() {
+  return getAllLabelEntities().filter((entity) =>
+    selectedForPrint.has(entity.key),
+  );
+}
+
+function addFilteredToPrintQueue() {
+  const entities = getFilteredLabelEntities();
+  if (!entities.length) {
+    showToast("当前列表没有可加入的记录");
+    return;
+  }
+  entities.forEach((entity) => selectedForPrint.add(entity.key));
+  labelPreviewId = labelPreviewId || entities[0].key;
+  renderLabelView();
+  renderBottleTable();
+  showToast(`已加入 ${entities.length} 条记录`);
+}
+
+function getLabelCopies() {
+  const value = Number($("#labelCopies")?.value || 1);
+  return Math.max(1, Math.min(99, Number.isFinite(value) ? value : 1));
+}
+
+function updateLabelPrintSummary() {
+  const copies = getLabelCopies();
+  const selected = getSelectedPrintEntities();
+  const groups = selected.length * copies;
+  const labels = selected.reduce(
+    (total, entity) => total + (entity.kind === "original" ? 1 : 2),
+    0,
+  ) * copies;
+  $("#labelPrintSummary").textContent = `${groups} 组 / ${labels} 张`;
+}
+
+function buildPrintSet(record) {
+  if (record.recordType === "originalBottle") {
+    return `
+      <div class="print-set single-label">
+        ${buildCollectionLabel(record)}
+      </div>
+    `;
+  }
+  return `
+    <div class="print-set">
+      ${buildCollectionLabel(record)}
+      ${buildLocationLabel(record)}
+    </div>
+  `;
+}
+
+function buildCollectionLabel(record) {
+  const collection = resolveCollectionData(record);
+  const badge = provinceBadge(collection.province);
+  const firstLine = [
+    collectionNumberWithPrefix(collection.bottleNo || ""),
+    badge,
+    collection.habitat,
+  ]
+    .filter(Boolean)
+    .join("   ");
+  const locality = collection.labelLocality || collection.locality || "地点未填写";
+  const longitude = coordinateText("E", collection.longitude);
+  const latitude = coordinateText("N", collection.latitude);
+  const elevation = collection.elevation
+    ? `${elevationValue(collection.elevation)}m`
+    : "";
+  const coordinateLine = [longitude + latitude, elevation]
+    .filter(Boolean)
+    .join("  ");
+  const dateLine = `${collection.collector || ""}${collection.collectionDate || ""}`;
+  return `
+    <article class="print-label collection-label">
+      <div class="collection-line collection-line-strong">${escapeHtml(firstLine)}</div>
+      <div class="collection-line">${escapeHtml(locality)}</div>
+      <div class="collection-line">${escapeHtml(coordinateLine)}</div>
+      <div class="collection-line">${escapeHtml(dateLine)}</div>
+    </article>
+  `;
+}
+
+function buildLocationLabel(record) {
+  if (record.recordType === "originalBottle") {
+    return `
+      <article class="print-label location-label">
+        <div class="location-code">${escapeHtml(buildLocationCode(record))}</div>
+        <div class="location-line">属：</div>
+        <div class="location-line">种：</div>
+      </article>
+    `;
+  }
+  const genusLatinText = [
+    record.genus,
+    record.subgenus ? `(${record.subgenus})` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const genusText = [record.genusChinese, genusLatinText]
+    .filter(Boolean)
+    .join(" ");
+  const secondLine = `属：${genusText}`;
+  const speciesText = record.species
+    ? [record.genus, record.species].filter(Boolean).join(" ")
+    : "";
+  const thirdLine = `种：${speciesText}`;
+  return `
+    <article class="print-label location-label">
+      <div class="location-code">${escapeHtml(buildLocationCode(record))}</div>
+      <div class="location-line">${escapeHtml(secondLine)}</div>
+      <div class="location-line">${escapeHtml(thirdLine)}</div>
+    </article>
+  `;
+}
+
+function buildLocationCode(record) {
+  if (record.recordType === "originalBottle") {
+    return collectionNumberWithPrefix(record.bottleNo || record.barcode || "");
+  }
+
+  const collection = resolveCollectionData(record);
+  const collectionNo = collectionNumberWithPrefix(
+    record.originalBottle || collection.bottleNo || record.bottleNo || "",
+  );
+  const familyCode = getFamilyCode(record);
+
+  if (record.group === "CAL") {
+    const coarseCode = getCalyptrataeCoarseCode(record) || "CAL";
+    return [collectionNo, coarseCode, familyCode].filter(Boolean).join("-");
+  }
+
+  if (record.group === "PHO" || record.group === "ULI") {
+    return [collectionNo, familyCode || record.group].filter(Boolean).join("-");
+  }
+
+  return record.bottleNo || collectionNo;
+}
+
+function getLabelValidationIssue(record) {
+  if (!record || record.recordType === "originalBottle") return "";
+  if (!record.family) {
+    return "定位签缺少科：请先填写科中文名和拉丁名。";
+  }
+  const expectedLatin = FAMILY_INDEX.get(record.family);
+  if (!expectedLatin || record.familyLatin !== expectedLatin) {
+    return "科中文名与拉丁名不匹配，请重新选择科。";
+  }
+  if (!getFamilyCode(record)) {
+    return "这个科还没有可靠的科代码，请先补充科代码对照。";
+  }
+  if (record.group === "CAL" && !getCalyptrataeCoarseCode(record)) {
+    return "有瓣定位签缺少粗分类编号，请从有瓣分瓶继续生成。";
+  }
+  if (record.species && !record.genus) {
+    return "填写种名时必须同时填写属中文名和属拉丁名。";
+  }
+  if (record.genus || record.genusChinese) {
+    if (!record.genus || !record.genusChinese) {
+      return "属中文名和属拉丁名必须同时填写。";
+    }
+    if (!record.taxonVerified) {
+      return "请勾选“科、属中文名与拉丁名已核对”后再打印。";
+    }
+  }
+  return "";
+}
+
+function getFamilyCode(record) {
+  return (
+    FAMILY_CODE_BY_LATIN[record.familyLatin] ||
+    FAMILY_CODE_BY_CN[record.family] ||
+    ""
+  );
+}
+
+function collectionNumberWithPrefix(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const compact = text.replace(/[\s_-]/g, "");
+  return /^NM/i.test(compact) ? text : `NM${text}`;
+}
+
+function inferYear(value) {
+  const text = String(value || "").trim();
+  return /^\d{4}/.test(text) ? text.slice(0, 4) : "";
+}
+
+function getCalyptrataeCoarseCode(record) {
+  const candidates = [record.parentBottle, record.bottleNo].filter(Boolean);
+  for (const candidate of candidates) {
+    const numbered = String(candidate).match(/CAL[-_]?(\d{1,3})/i);
+    if (numbered) {
+      return `CAL${String(Number(numbered[1])).padStart(2, "0")}`;
+    }
+    if (/CAL/i.test(String(candidate))) {
+      return "CAL";
+    }
+  }
+  return "";
+}
+
+function resolveCollectionData(record) {
+  const original =
+    record.recordType === "originalBottle"
+      ? record
+      : appState.originalBottles.find(
+          (item) =>
+            item.id === record.sourceOriginalId ||
+            item.bottleNo === record.originalBottle ||
+            item.barcode === record.originalBottle,
+        );
+  return {
+    bottleNo:
+      original?.bottleNo || record.originalBottle || record.bottleNo || "",
+    province: original?.province || "",
+    habitat: original?.habitat || record.habitat || "",
+    locality: original?.locality || record.locality || "",
+    labelLocality:
+      original?.labelLocality || record.locality || "",
+    longitude:
+      original?.longitudeStart || original?.longitudeEnd || "",
+    latitude: original?.latitudeStart || original?.latitudeEnd || "",
+    elevation: original?.elevationStart || original?.elevationEnd || "",
+    collector: original?.collector || record.collector || "",
+    collectionDate:
+      original?.collectionDate || record.collectionDate || "",
+  };
+}
+
+function provinceBadge(province) {
+  const value = String(province || "");
+  const badges = [
+    ["内蒙古", "蒙"],
+    ["黑龙江", "黑"],
+    ["广西", "桂"],
+    ["西藏", "藏"],
+    ["宁夏", "宁"],
+    ["新疆", "新"],
+    ["北京", "京"],
+    ["天津", "津"],
+    ["上海", "沪"],
+    ["重庆", "渝"],
+    ["河北", "冀"],
+    ["河南", "豫"],
+    ["云南", "云"],
+    ["辽宁", "辽"],
+    ["吉林", "吉"],
+    ["湖南", "湘"],
+    ["安徽", "皖"],
+    ["山东", "鲁"],
+    ["江苏", "苏"],
+    ["浙江", "浙"],
+    ["江西", "赣"],
+    ["湖北", "鄂"],
+    ["广东", "粤"],
+    ["海南", "琼"],
+    ["四川", "川"],
+    ["贵州", "贵"],
+    ["陕西", "陕"],
+    ["甘肃", "甘"],
+    ["青海", "青"],
+    ["福建", "闽"],
+    ["山西", "晋"],
+  ];
+  return badges.find(([name]) => value.includes(name))?.[1] || "";
+}
+
+function coordinateText(prefix, value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  return text.toUpperCase().startsWith(prefix) ? text : `${prefix}${text}`;
+}
+
+function elevationValue(value) {
+  return String(value || "")
+    .trim()
+    .replace(/\s*(米|m)$/i, "");
+}
+
+function fitLabelText(root) {
+  root
+    .querySelectorAll(".collection-line, .location-line, .location-code")
+    .forEach((line) => {
+      line.style.transform = "";
+      const available = line.clientWidth;
+      const natural = line.scrollWidth;
+      if (available > 0 && natural > available) {
+        const ratio = Math.min(1, (available - 1) / natural);
+        line.style.transform = `scaleX(${ratio})`;
+      }
+    });
+}
+
+function openSelectedInLabelView() {
+  const entities = getSelectedPrintEntities();
+  if (!entities.length) {
+    showToast("请先在瓶库中勾选记录");
+    return;
+  }
+  labelPreviewId = entities[0].key;
+  setView("labels");
+  renderLabelView();
+}
+
+function printRecords(records, copies = 1) {
+  if (!records.length) return;
+  printEntities(
+    records.map((record) => ({
+      key: labelEntityKey(
+        record.recordType === "originalBottle" ? "original" : "record",
+        record.id,
+      ),
+      kind: record.recordType === "originalBottle" ? "original" : "record",
+      record,
+    })),
+    copies,
+  );
+}
+
+function printEntities(entities, copies = 1) {
+  if (!entities.length) return;
+  const invalid = entities
+    .map((entity) => ({
+      entity,
+      issue: getLabelValidationIssue(entity.record),
+    }))
+    .find((item) => item.issue);
+  if (invalid) {
+    showToast(`${invalid.entity.record.bottleNo}：${invalid.issue}`);
+    return;
+  }
+  const safeCopies = Math.max(1, Math.min(99, Number(copies) || 1));
+  const sets = entities.flatMap((entity) =>
+    Array.from({ length: safeCopies }, () => buildPrintSet(entity.record)),
+  );
+  const printRoot = $("#printRoot");
+  printRoot.innerHTML = `
+    <section class="print-page">
+      ${sets.join("")}
+    </section>
+  `;
+  printRoot.classList.add("measure-labels");
+  fitLabelText(printRoot);
+  printRoot.classList.remove("measure-labels");
+  printRoot.setAttribute("aria-hidden", "false");
+  window.print();
+}
+
+function renderIcons() {
+  if (window.lucide && typeof window.lucide.createIcons === "function") {
+    window.lucide.createIcons({
+      attrs: {
+        "stroke-width": 1.8,
+        "aria-hidden": "true",
+      },
+    });
+  }
+}
+
+function openRecordDialog(record = null, options = {}) {
+  const focusStorage = Boolean(options.focusStorage);
+  const sourceRecord = options.sourceRecord || null;
+  const sourceOriginal = options.sourceOriginal || null;
+  const downstreamContext = Boolean(
+    sourceRecord || sourceOriginal || record?.parentBottle,
+  );
+  const isNewDownstream = !record && Boolean(sourceRecord || sourceOriginal);
+  $("#recordFirstSectionTitle").textContent = downstreamContext
+    ? "瓶与溯源"
+    : "瓶与采集";
+  $("#recordFirstSectionDescription").textContent = downstreamContext
+    ? "只保留原瓶号和上一瓶号"
+    : "固定瓶号与原采集瓶";
+  const form = $("#recordForm");
+  form.reset();
+  $("#recordModalEyebrow").textContent = record
+    ? "编辑记录"
+    : sourceRecord
+      ? "继续分瓶"
+      : "新增记录";
+  $("#recordModalTitle").textContent = record
+    ? "编辑瓶记录"
+    : sourceRecord
+      ? `从 ${sourceRecord.bottleNo} 分瓶`
+      : "登记新瓶";
+  $("#recordId").value = record?.id || "";
+  $("#sourceOriginalId").value = record?.sourceOriginalId || "";
+  $("#parentRecordId").value = record?.parentRecordId || "";
+
+  const today = new Date().toISOString().slice(0, 10);
+  $("#collectionDate").value = record?.collectionDate || today;
+  $("#detDate").value = record?.detDate || today;
+  $("#quantity").value = record?.quantity ?? 1;
+  $("#detStatus").value = record?.detStatus || "待鉴定";
+  $("#bottleType").value =
+    record?.bottleType || (sourceRecord ? "批量" : "单头");
+  $("#group").value = record?.group || sourceRecord?.group || "CAL";
+  populateFamilySelect($("#group").value, record?.family || "");
+
+  [
+    "bottleNo",
+    "originalBottle",
+    "parentBottle",
+    "collector",
+    "locality",
+    "method",
+    "habitat",
+    "familyLatin",
+    "subfamily",
+    "subfamilyLatin",
+    "genusChinese",
+    "genus",
+    "subgenus",
+    "speciesGroup",
+    "species",
+    "rank",
+    "determiner",
+    "dnaId",
+    "cabinet",
+    "shelf",
+    "box",
+    "slot",
+    "notes",
+  ].forEach((id) => {
+    const field = document.getElementById(id);
+    if (field) field.value = record?.[id] ?? "";
+  });
+  const collectionFieldIds = [
+    "collectionDate",
+    "collector",
+    "locality",
+    "method",
+    "habitat",
+  ];
+  collectionFieldIds.forEach((id) => {
+    const field = document.getElementById(id);
+    field.closest("label").hidden = downstreamContext;
+    if (isNewDownstream) field.value = "";
+  });
+
+  if (record?.family && !$("#familyLatin").value) {
+    $("#familyLatin").value = FAMILY_INDEX.get(record.family) || "";
+  }
+  $("#taxonVerified").checked = Boolean(record?.taxonVerified);
+  if (sourceOriginal && !record) {
+    $("#sourceOriginalId").value = sourceOriginal.id;
+    $("#originalBottle").value = sourceOriginal.bottleNo;
+    $("#parentBottle").value = sourceOriginal.bottleNo;
+    $("#notes").value = `原瓶：${sourceOriginal.bottleNo}`;
+  }
+  if (sourceRecord && !record) {
+    const sourceOriginalRecord = appState.originalBottles.find(
+      (item) =>
+        item.id === sourceRecord.sourceOriginalId ||
+        item.bottleNo === sourceRecord.originalBottle,
+    );
+    $("#parentRecordId").value = sourceRecord.id;
+    $("#sourceOriginalId").value =
+      sourceRecord.sourceOriginalId || sourceOriginalRecord?.id || "";
+    $("#bottleNo").value = nextChildBottleNo(sourceRecord);
+    $("#originalBottle").value =
+      sourceRecord.originalBottle || sourceOriginalRecord?.bottleNo || "";
+    $("#parentBottle").value = sourceRecord.bottleNo;
+    $("#notes").value = `父瓶：${sourceRecord.bottleNo}`;
+  }
+  updateTaxonomyPreview();
+  $("#recordDialog").showModal();
+  renderIcons();
+
+  if (focusStorage) {
+    window.setTimeout(() => {
+      $("#cabinet").focus();
+      $("#cabinet").scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 80);
+  } else {
+    window.setTimeout(() => $("#bottleNo").focus(), 60);
+  }
+}
+
+function startChildFromRecord(sourceRecord) {
+  closeDrawer();
+  openRecordDialog(null, { sourceRecord });
+}
+
+function nextChildBottleNo(parent) {
+  const parentBottleNo =
+    typeof parent === "string" ? parent : String(parent?.bottleNo || "");
+  let prefix = parentBottleNo;
+  if (typeof parent === "object" && parent?.family) {
+    const collectionNo =
+      parent.originalBottle || resolveCollectionData(parent).bottleNo || "";
+    const familyCode = getFamilyCode(parent) || parent.group || "";
+    if (collectionNo && familyCode) {
+      const familyBase = `${collectionNo}-${familyCode}`;
+      prefix = parentBottleNo.startsWith(`${familyBase}-`)
+        ? parentBottleNo
+        : familyBase;
+    }
+  }
+  prefix = `${prefix}-`;
+  const pattern = new RegExp(`^${escapeRegExp(prefix)}(\\d{2,3})$`, "i");
+  const used = appState.records
+    .map((record) => record.bottleNo.match(pattern)?.[1])
+    .filter(Boolean)
+    .map(Number);
+  const next = used.length ? Math.max(...used) + 1 : 1;
+  return `${prefix}${String(next).padStart(2, "0")}`;
+}
+
+function syncOriginalBottleFields() {
+  const bottleNo = $("#originalBottle").value.trim();
+  const original = appState.originalBottles.find(
+    (record) =>
+      record.bottleNo === bottleNo || record.barcode === bottleNo,
+  );
+  if (!original) return;
+  $("#sourceOriginalId").value = original.id;
+  if (!$("#parentBottle").value) {
+    $("#parentBottle").value = original.bottleNo;
+  }
+  if (!$("#collectionDate").value) {
+    $("#collectionDate").value = dateInputValue(original.collectionDate);
+  }
+  if (!$("#collector").value) {
+    $("#collector").value = original.collector || "";
+  }
+  if (!$("#locality").value) {
+    $("#locality").value =
+      original.labelLocality ||
+      [original.province, original.county, original.locality]
+        .filter(Boolean)
+        .join(" ");
+  }
+  if (!$("#method").value) {
+    $("#method").value = original.method || "";
+  }
+  if (!$("#habitat").value) {
+    $("#habitat").value = original.habitat || "";
+  }
+}
+
+async function handleRecordSubmit(event) {
+  event.preventDefault();
+  const existingId = $("#recordId").value;
+  const existing = existingId ? getRecord(existingId) : null;
+  const data = collectFormData();
+
+  if (!data.bottleNo) {
+    showToast("瓶号不能为空");
+    $("#bottleNo").focus();
+    return;
+  }
+
+  const duplicate = appState.records.find(
+    (record) =>
+      record.id !== existingId &&
+      record.bottleNo.toLowerCase() === data.bottleNo.toLowerCase(),
+  );
+  if (duplicate) {
+    showToast("这个瓶号已经存在");
+    $("#bottleNo").focus();
+    return;
+  }
+
+  if (existing) {
+    updateRecord(existing, data);
+  } else {
+    createRecord(data);
+  }
+
+  $("#recordDialog").close();
+  renderAll();
+  persistState();
+  showToast(existing ? "记录已更新" : "瓶记录已添加");
+}
+
+function collectFormData() {
+  const numberValue = Number($("#quantity").value || 0);
+  return {
+    bottleNo: $("#bottleNo").value.trim(),
+    originalBottle: $("#originalBottle").value.trim(),
+    parentBottle: $("#parentBottle").value.trim(),
+    collectionDate: $("#collectionDate").value,
+    collector: $("#collector").value.trim(),
+    locality: $("#locality").value.trim(),
+    method: $("#method").value.trim(),
+    habitat: $("#habitat").value.trim(),
+    group: $("#group").value,
+    family: $("#family").value,
+    familyLatin: $("#familyLatin").value.trim(),
+    subfamily: $("#subfamily").value.trim(),
+    subfamilyLatin: $("#subfamilyLatin").value.trim(),
+    rank: $("#rank").value,
+    genus: $("#genus").value.trim(),
+    genusChinese: $("#genusChinese").value.trim(),
+    subgenus: $("#subgenus").value.trim(),
+    speciesGroup: $("#speciesGroup").value.trim(),
+    species: $("#species").value.trim(),
+    detStatus: $("#detStatus").value,
+    taxonVerified: $("#taxonVerified").checked,
+    determiner: $("#determiner").value.trim(),
+    detDate: $("#detDate").value,
+    bottleType: $("#bottleType").value,
+    quantity: Number.isFinite(numberValue) ? numberValue : 0,
+    dnaId: $("#dnaId").value.trim(),
+    cabinet: $("#cabinet").value.trim(),
+    shelf: $("#shelf").value.trim(),
+    box: $("#box").value.trim(),
+    slot: $("#slot").value.trim(),
+    notes: $("#notes").value.trim(),
+    sourceOriginalId: $("#sourceOriginalId").value,
+    parentRecordId: $("#parentRecordId").value,
+  };
+}
+
+function createRecord(data) {
+  const timestamp = new Date().toISOString();
+  const record = {
+    id: makeId(),
+    ...data,
+    isSample: false,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    history: [
+      {
+        at: timestamp,
+        type: "created",
+        message: data.parentRecordId
+          ? `从父瓶 ${data.parentBottle} 继续分瓶`
+          : "创建瓶记录",
+      },
+    ],
+  };
+  appState.records.push(record);
+  addActivity("created", `新增瓶 ${record.bottleNo}`, record.id);
+  labelPreviewId = labelEntityKey("record", record.id);
+  selectedForPrint.add(labelEntityKey("record", record.id));
+}
+
+function updateRecord(existing, data) {
+  const oldBottleNo = existing.bottleNo;
+  const oldLocation = getLocationLabel(existing);
+  const oldTaxon = `${getTaxonTitleText(existing)} · ${existing.detStatus || ""}`;
+  const timestamp = new Date().toISOString();
+  Object.assign(existing, data, {
+    isSample: false,
+    updatedAt: timestamp,
+  });
+  if (oldBottleNo !== existing.bottleNo) {
+    appState.records
+      .filter((record) => record.parentRecordId === existing.id)
+      .forEach((record) => {
+        record.parentBottle = existing.bottleNo;
+        record.updatedAt = timestamp;
+      });
+  }
+  const newLocation = getLocationLabel(existing);
+  const newTaxon = `${getTaxonTitleText(existing)} · ${existing.detStatus || ""}`;
+
+  if (oldLocation !== newLocation) {
+    existing.history.unshift({
+      at: timestamp,
+      type: "location",
+      message: `位置：${oldLocation} → ${newLocation}`,
+    });
+  }
+  if (oldTaxon !== newTaxon) {
+    existing.history.unshift({
+      at: timestamp,
+      type: "determination",
+      message: `鉴定：${oldTaxon} → ${newTaxon}`,
+    });
+  }
+  if (oldLocation === newLocation && oldTaxon === newTaxon) {
+    existing.history.unshift({
+      at: timestamp,
+      type: "updated",
+      message: "更新瓶记录",
+    });
+  }
+  addActivity("updated", `更新瓶 ${existing.bottleNo}`, existing.id);
+}
+
+function updateTaxonomyPreview() {
+  const preview = {
+    group: $("#group").value,
+    family: $("#family").value,
+    familyLatin: $("#familyLatin").value.trim(),
+    subfamily: $("#subfamily").value.trim(),
+    genusChinese: $("#genusChinese").value.trim(),
+    genus: $("#genus").value.trim(),
+    subgenus: $("#subgenus").value.trim(),
+    speciesGroup: $("#speciesGroup").value.trim(),
+    species: $("#species").value.trim(),
+    rank: $("#rank").value,
+  };
+  const title = getTaxonTitleText(preview);
+  const rank = getEffectiveRank(preview);
+  const genusPair = [preview.genusChinese, preview.genus]
+    .filter(Boolean)
+    .join(" ");
+  const familyPair = [preview.family, preview.familyLatin]
+    .filter(Boolean)
+    .join(" ");
+  $("#taxonomyPreview strong").textContent =
+    `${title} · ${rank}${familyPair ? ` · 科：${familyPair}` : ""}${genusPair ? ` · 属：${genusPair}` : ""}`;
+}
+
+function generateBottleNo() {
+  const parentRecordId = $("#parentRecordId").value;
+  if (parentRecordId) {
+    const parent = getRecord(parentRecordId);
+    if (parent) {
+      $("#bottleNo").value = nextChildBottleNo(parent);
+      $("#parentBottle").value = parent.bottleNo;
+      return;
+    }
+  }
+  const original = $("#originalBottle").value.trim();
+  const group = $("#group").value;
+  if (!original) {
+    showToast("请先填写原采集瓶");
+    $("#originalBottle").focus();
+    return;
+  }
+  const prefix = `${original}-${group}`;
+  const pattern = new RegExp(
+    `^${escapeRegExp(prefix)}-(\\d{2,3})$`,
+    "i",
+  );
+  const used = appState.records
+    .map((record) => record.bottleNo.match(pattern)?.[1])
+    .filter(Boolean)
+    .map(Number);
+  const next = `${String((used.length ? Math.max(...used) : 0) + 1).padStart(2, "0")}`;
+  $("#bottleNo").value = `${prefix}-${next}`;
+  if (!$("#parentBottle").value) {
+    $("#parentBottle").value = original;
+  }
+}
+
+function openOriginalDetail(originalId) {
+  const record = getOriginal(originalId);
+  if (!record) return;
+  activeOriginalId = record.id;
+  activeRecordId = null;
+  $("#detailBottleNo").textContent = record.bottleNo;
+  renderOriginalDetail(record);
+  $("#detailDrawer").classList.add("open");
+  $("#detailDrawer").setAttribute("aria-hidden", "false");
+  $("#drawerScrim").classList.add("open");
+}
+
+function renderOriginalDetail(record) {
+  const rawEntries = Object.entries(record.sourceRaw || {});
+  $("#detailBody").innerHTML = `
+    <div class="detail-actions">
+      <button class="button primary compact" type="button" data-original-detail-action="split">
+        <i data-lucide="split"></i>
+        <span>从这瓶分瓶</span>
+      </button>
+      <button class="button secondary compact" type="button" data-original-detail-action="edit">
+        <i data-lucide="pencil"></i>
+        <span>编辑原瓶</span>
+      </button>
+      <button class="button secondary compact" type="button" data-original-detail-action="print">
+        <i data-lucide="printer"></i>
+        <span>打印两签</span>
+      </button>
+      <button class="icon-button" type="button" data-original-detail-action="copy" aria-label="复制原瓶号" title="复制原瓶号">
+        <i data-lucide="copy"></i>
+      </button>
+    </div>
+
+    <section class="detail-section">
+      <div class="detail-taxon">
+        <strong>${escapeHtml(record.bottleNo)}</strong>
+        <span>${escapeHtml(record.status || "原瓶")} · ${escapeHtml(record.preservationStatus || "保藏未填写")}</span>
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>采集</h3>
+      <div class="detail-grid">
+        ${detailField("采集日期", record.collectionDate || "—")}
+        ${detailField("采集人", record.collector || "—")}
+        ${detailField("采集时段", record.collectionTime || "—")}
+        ${detailField("采集方法", record.method || "—")}
+        ${detailField("省市", record.province || "—")}
+        ${detailField("区县", record.county || "—")}
+        ${detailField("地点", record.locality || "—")}
+        ${detailField("小标签地点", record.labelLocality || "—")}
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>生境与坐标</h3>
+      <div class="detail-grid">
+        ${detailField("生境", record.habitat || "—")}
+        ${detailField(
+          "海拔",
+          record.elevationStart || record.elevationEnd || "—",
+        )}
+        ${detailField(
+          "经度 E",
+          record.longitudeStart || record.longitudeEnd || "—",
+        )}
+        ${detailField(
+          "纬度 N",
+          record.latitudeStart || record.latitudeEnd || "—",
+        )}
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>保藏与位置</h3>
+      <div class="detail-location">${escapeHtml(getAnyLocationLabel(record) || "原瓶柜位未填写")}</div>
+      <div class="detail-grid" style="margin-top:12px">
+        ${detailField("保藏状态", record.preservationStatus || "—")}
+        ${detailField("保藏地点", record.preservationLocation || "—")}
+        ${detailField("保藏方式", record.preservationMethod || "—")}
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>来源</h3>
+      <div class="detail-grid">
+        ${detailField("来源文件", record.sourceFile || "—")}
+        ${detailField("Sheet", record.sourceSheet || "—")}
+        ${detailField("源行号", record.sourceRow || "—")}
+      </div>
+      ${
+        rawEntries.length
+          ? `
+            <details class="raw-details">
+              <summary>原始字段（${rawEntries.length}）</summary>
+              <div class="raw-grid">
+                ${rawEntries
+                  .map(
+                    ([key, value]) => `
+                      <div>
+                        <span>${escapeHtml(key)}</span>
+                        <strong>${escapeHtml(value)}</strong>
+                      </div>
+                    `,
+                  )
+                  .join("")}
+              </div>
+            </details>
+          `
+          : ""
+      }
+    </section>
+  `;
+
+  $("#detailBody")
+    .querySelectorAll("[data-original-detail-action]")
+    .forEach((button) => {
+      button.addEventListener("click", () =>
+        handleOriginalDetailAction(button.dataset.originalDetailAction, record),
+      );
+    });
+  renderIcons();
+}
+
+async function handleOriginalDetailAction(action, record) {
+  if (action === "edit") {
+    closeDrawer();
+    openOriginalDialog(record);
+    return;
+  }
+  if (action === "split") {
+    startChildFromOriginal(record);
+    return;
+  }
+  if (action === "print") {
+    printRecords([record]);
+    return;
+  }
+  if (action === "copy") {
+    await copyText(record.bottleNo);
+    showToast("原瓶号已复制");
+  }
+}
+
+function startChildFromOriginal(original) {
+  closeDrawer();
+  openRecordDialog(null, { sourceOriginal: original });
+}
+
+function openOriginalDialog(record) {
+  $("#originalId").value = record.id;
+  $("#originalModalTitle").textContent = `编辑原瓶 ${record.bottleNo}`;
+  const fields = {
+    originalBarcode: record.bottleNo || record.barcode,
+    originalCollectionDate: record.collectionDate || "",
+    originalCollector: record.collector || "",
+    originalCollectionTime: record.collectionTime || "",
+    originalMethod: record.method || "",
+    originalCountry: record.country || "",
+    originalProvince: record.province || "",
+    originalCounty: record.county || "",
+    originalLocality: record.locality || "",
+    originalLabelLocality: record.labelLocality || "",
+    originalHabitat: record.habitat || "",
+    originalElevation: record.elevationStart ?? "",
+    originalLongitude: record.longitudeStart || "",
+    originalLatitude: record.latitudeStart || "",
+    originalPreservationStatus: record.preservationStatus || "",
+    originalPreservationLocation: record.preservationLocation || "",
+    originalPreservationMethod: record.preservationMethod || "",
+    originalCabinet: record.cabinet || "",
+    originalShelf: record.shelf || "",
+    originalBox: record.box || "",
+    originalSlot: record.slot || "",
+    originalNotes: record.notes || "",
+  };
+  Object.entries(fields).forEach(([id, value]) => {
+    document.getElementById(id).value = value;
+  });
+  $("#originalDialog").showModal();
+  renderIcons();
+  window.setTimeout(() => $("#originalBarcode").focus(), 60);
+}
+
+function handleOriginalSubmit(event) {
+  event.preventDefault();
+  const record = getOriginal($("#originalId").value);
+  if (!record) return;
+  const newBottleNo = $("#originalBarcode").value.trim();
+  if (!newBottleNo) {
+    showToast("原瓶号不能为空");
+    return;
+  }
+  const duplicate = appState.originalBottles.find(
+    (item) =>
+      item.id !== record.id &&
+      item.bottleNo.toLowerCase() === newBottleNo.toLowerCase(),
+  );
+  if (duplicate) {
+    showToast("这个原瓶号已经存在");
+    return;
+  }
+
+  const timestamp = new Date().toISOString();
+  Object.assign(record, {
+    bottleNo: newBottleNo,
+    barcode: newBottleNo,
+    collectionNo: newBottleNo,
+    collectionDate: $("#originalCollectionDate").value.trim(),
+    collector: $("#originalCollector").value.trim(),
+    collectionTime: $("#originalCollectionTime").value.trim(),
+    method: $("#originalMethod").value.trim(),
+    country: $("#originalCountry").value.trim(),
+    province: $("#originalProvince").value.trim(),
+    county: $("#originalCounty").value.trim(),
+    locality: $("#originalLocality").value.trim(),
+    labelLocality: $("#originalLabelLocality").value.trim(),
+    habitat: $("#originalHabitat").value.trim(),
+    elevationStart: $("#originalElevation").value.trim(),
+    longitudeStart: $("#originalLongitude").value.trim(),
+    latitudeStart: $("#originalLatitude").value.trim(),
+    preservationStatus: $("#originalPreservationStatus").value.trim(),
+    preservationLocation: $("#originalPreservationLocation").value.trim(),
+    preservationMethod: $("#originalPreservationMethod").value.trim(),
+    cabinet: $("#originalCabinet").value.trim(),
+    shelf: $("#originalShelf").value.trim(),
+    box: $("#originalBox").value.trim(),
+    slot: $("#originalSlot").value.trim(),
+    notes: $("#originalNotes").value.trim(),
+    updatedAt: timestamp,
+  });
+  record.status =
+    record.collector || record.collectionDate || record.locality
+      ? "原瓶"
+      : "待补录";
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({
+    at: timestamp,
+    type: "updated",
+    message: "更新原瓶记录",
+  });
+  addActivity("updated", `更新原瓶 ${record.bottleNo}`, record.id);
+  $("#originalDialog").close();
+  renderAll();
+  persistState();
+  showToast("原瓶记录已更新");
+}
+
+function openDetail(recordId) {
+  const record = getRecord(recordId);
+  if (!record) return;
+  activeRecordId = record.id;
+  $("#detailBottleNo").textContent = record.bottleNo;
+  renderDetail(record);
+  $("#detailDrawer").classList.add("open");
+  $("#detailDrawer").setAttribute("aria-hidden", "false");
+  $("#drawerScrim").classList.add("open");
+}
+
+function renderDetail(record) {
+  const familyText = record.family
+    ? `${record.family}${record.familyLatin ? ` · ${record.familyLatin}` : ""}`
+    : groupDisplayName(record.group);
+  const path = buildTracePath(record);
+  const history = Array.isArray(record.history) ? record.history : [];
+  $("#detailBody").innerHTML = `
+    <div class="detail-actions">
+      <button class="button primary compact" type="button" data-detail-action="edit">
+        <i data-lucide="pencil"></i>
+        <span>编辑记录</span>
+      </button>
+      <button class="button secondary compact" type="button" data-detail-action="split">
+        <i data-lucide="split"></i>
+        <span>继续分瓶</span>
+      </button>
+      <button class="button secondary compact" type="button" data-detail-action="move">
+        <i data-lucide="move"></i>
+        <span>移动位置</span>
+      </button>
+      <button class="button secondary compact" type="button" data-detail-action="print">
+        <i data-lucide="printer"></i>
+        <span>两签预览</span>
+      </button>
+      <button class="icon-button" type="button" data-detail-action="copy" aria-label="复制瓶号" title="复制瓶号">
+        <i data-lucide="copy"></i>
+      </button>
+      <button class="icon-button" type="button" data-detail-action="delete" aria-label="删除记录" title="删除记录">
+        <i data-lucide="trash-2"></i>
+      </button>
+    </div>
+
+    <section class="detail-section">
+      <div class="detail-taxon">
+        <strong>${getTaxonTitleHtml(record)}</strong>
+        <span>${escapeHtml(getEffectiveRank(record))} · ${escapeHtml(record.detStatus || "待鉴定")}</span>
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>分类</h3>
+      <div class="detail-grid">
+        ${detailField("类群", groupFullName(record.group))}
+        ${detailField("科", familyText)}
+        ${detailField("亚科", record.subfamily || "—")}
+        ${detailField(
+          "属",
+          [record.genusChinese, record.genus].filter(Boolean).join(" ") || "—",
+        )}
+        ${detailField("亚属", record.subgenus || "—")}
+        ${detailField("种团", record.speciesGroup || "—")}
+        ${detailField("种", record.species || "—")}
+        ${detailField("鉴定人", record.determiner || "—")}
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>存放位置</h3>
+      <div class="detail-location">${escapeHtml(getLocationLabel(record))}</div>
+    </section>
+
+    <section class="detail-section">
+      <h3>溯源</h3>
+      <div class="detail-grid">
+        ${detailField("原采集瓶", record.originalBottle || "—")}
+        ${detailField("父瓶", record.parentBottle || "—")}
+        ${detailField("瓶类型", record.bottleType || "—")}
+        ${detailField("数量", `${record.quantity ?? 0} 头`)}
+        ${detailField("DNA / 提取号", record.dnaId || "—")}
+        ${detailField("路径", path)}
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>采集</h3>
+      <div class="detail-grid">
+        ${detailField("日期", record.collectionDate || "—")}
+        ${detailField("采集人", record.collector || "—")}
+        ${detailField("采集地", record.locality || "—")}
+        ${detailField("方式", record.method || "—")}
+        ${detailField("生境", record.habitat || "—")}
+        ${detailField("更新", formatDateTime(record.updatedAt))}
+      </div>
+    </section>
+
+    ${
+      record.notes
+        ? `
+          <section class="detail-section">
+            <h3>备注</h3>
+            <p class="detail-notes">${escapeHtml(record.notes)}</p>
+          </section>
+        `
+        : ""
+    }
+
+    <section class="detail-section">
+      <h3>记录历史</h3>
+      <div class="history-list">
+        ${
+          history.length
+            ? history
+                .map(
+                  (item) => `
+                    <div class="history-item">
+                      <span class="history-dot"></span>
+                      <div>
+                        <p>${escapeHtml(item.message)}</p>
+                        <span>${escapeHtml(formatDateTime(item.at))}</span>
+                      </div>
+                    </div>
+                  `,
+                )
+                .join("")
+            : '<p class="taxon-subline">暂无历史记录</p>'
+        }
+      </div>
+    </section>
+  `;
+
+  $("#detailBody")
+    .querySelectorAll("[data-detail-action]")
+    .forEach((button) => {
+      button.addEventListener("click", () =>
+        handleDetailAction(button.dataset.detailAction, record),
+      );
+    });
+  renderIcons();
+}
+
+function detailField(label, value) {
+  return `
+    <div class="detail-field">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value || "—")}</strong>
+    </div>
+  `;
+}
+
+async function handleDetailAction(action, record) {
+  if (action === "edit") {
+    closeDrawer();
+    openRecordDialog(record);
+    return;
+  }
+  if (action === "split") {
+    startChildFromRecord(record);
+    return;
+  }
+  if (action === "move") {
+    closeDrawer();
+    openRecordDialog(record, { focusStorage: true });
+    return;
+  }
+  if (action === "print") {
+    selectedForPrint.add(labelEntityKey("record", record.id));
+    labelPreviewId = labelEntityKey("record", record.id);
+    closeDrawer();
+    setView("labels");
+    renderLabelView();
+    return;
+  }
+  if (action === "copy") {
+    await copyText(record.bottleNo);
+    showToast("瓶号已复制");
+    return;
+  }
+  if (action === "delete") {
+    if (appState.records.some((item) => item.parentRecordId === record.id)) {
+      showToast("这瓶还有下级分瓶，先处理下级记录");
+      return;
+    }
+    if (!window.confirm(`确定删除 ${record.bottleNo}？`)) return;
+    appState.records = appState.records.filter((item) => item.id !== record.id);
+    selectedForPrint.delete(labelEntityKey("record", record.id));
+    addActivity("deleted", `删除瓶 ${record.bottleNo}`, record.id);
+    closeDrawer();
+    renderAll();
+    persistState();
+    showToast("记录已删除");
+  }
+}
+
+function closeDrawer() {
+  activeRecordId = null;
+  activeOriginalId = null;
+  $("#detailDrawer")?.classList.remove("open");
+  $("#detailDrawer")?.setAttribute("aria-hidden", "true");
+  $("#drawerScrim")?.classList.remove("open");
+}
+
+function closeMobileSidebar() {
+  document.body.classList.remove("sidebar-open");
+}
+
+function handleRecordLinkClick(event) {
+  const button = event.target.closest("[data-open-record]");
+  if (button) {
+    openDetail(button.dataset.openRecord);
+    return;
+  }
+  const originalButton = event.target.closest("[data-open-original]");
+  if (originalButton) {
+    openOriginalDetail(originalButton.dataset.openOriginal);
+  }
+}
+
+function getRecord(id) {
+  return appState.records.find((record) => record.id === id);
+}
+
+function getOriginal(id) {
+  return appState.originalBottles.find((record) => record.id === id);
+}
+
+function originalSearchText(record) {
+  return [
+    record.bottleNo,
+    record.year,
+    record.sourceYear,
+    record.barcode,
+    record.collectionNo,
+    record.collector,
+    record.collectionDate,
+    record.province,
+    record.county,
+    record.locality,
+    record.labelLocality,
+    record.habitat,
+    record.preservationStatus,
+    record.preservationLocation,
+    record.status,
+    record.notes,
+    record.cabinet,
+    record.shelf,
+    record.box,
+    record.slot,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function recordSearchText(record) {
+  return [
+    record.bottleNo,
+    record.originalBottle,
+    record.parentBottle,
+    record.group,
+    groupDisplayName(record.group),
+    record.family,
+    record.familyLatin,
+    record.subfamily,
+    record.subfamilyLatin,
+    record.genus,
+    record.subgenus,
+    record.speciesGroup,
+    record.species,
+    record.detStatus,
+    record.dnaId,
+    record.cabinet,
+    record.shelf,
+    record.box,
+    record.slot,
+    getLocationLabel(record),
+    record.locality,
+    record.collector,
+    record.notes,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function getEffectiveRank(record) {
+  if (record.species) {
+    return /(^|\s)(sp\.?|spp\.?)/i.test(record.species) ||
+      record.species.includes("形态")
+      ? "形态种"
+      : "种";
+  }
+  if (record.speciesGroup) return "种团";
+  if (record.subgenus) return "亚属";
+  if (record.genus || record.genusChinese) return "属";
+  if (record.subfamily) return "亚科";
+  if (record.family) return "科";
+  if (record.rank) return record.rank;
+  return "类群";
+}
+
+function getTaxonTitleText(record) {
+  const genusLabel = [record.genusChinese, record.genus]
+    .filter(Boolean)
+    .join(" ");
+  if (record.species) {
+    if (record.genus) {
+      return `${genusLabel} ${record.species}`.trim();
+    }
+    if (record.genusChinese) return `${genusLabel} ${record.species}`.trim();
+    return record.species;
+  }
+  if (record.speciesGroup) {
+    return `${genusLabel || groupDisplayName(record.group)} ${record.speciesGroup} species group`;
+  }
+  if (record.subgenus) {
+    return `${genusLabel} (${record.subgenus})`.trim();
+  }
+  if (genusLabel) return genusLabel;
+  if (record.subfamily) return record.subfamily;
+  if (record.family) return record.family;
+  return groupDisplayName(record.group);
+}
+
+function getTaxonTitleHtml(record) {
+  const genusHtml = [
+    record.genusChinese ? escapeHtml(record.genusChinese) : "",
+    record.genus ? `<em>${escapeHtml(record.genus)}</em>` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (record.species) {
+    if (record.genus) {
+      return `${genusHtml} ${escapeHtml(record.species)}`.trim();
+    }
+    if (record.genusChinese) {
+      return `${genusHtml} ${escapeHtml(record.species)}`.trim();
+    }
+    return escapeHtml(record.species);
+  }
+  if (record.speciesGroup) {
+    return `${genusHtml || escapeHtml(groupDisplayName(record.group))} ${escapeHtml(record.speciesGroup)} species group`;
+  }
+  if (record.subgenus) {
+    return `${genusHtml || escapeHtml(groupDisplayName(record.group))} (${escapeHtml(record.subgenus)})`;
+  }
+  if (genusHtml) return genusHtml;
+  if (record.subfamily) return escapeHtml(record.subfamily);
+  if (record.family) return escapeHtml(record.family);
+  return escapeHtml(groupDisplayName(record.group));
+}
+
+function getTaxonLatinText(record) {
+  if (record.species && record.genus) {
+    return `${record.genus} ${record.species}`;
+  }
+  if (record.genus) {
+    return `${record.genus}${record.subgenus ? ` (${record.subgenus})` : ""} sp.`;
+  }
+  return record.familyLatin || GROUP_META[record.group]?.latin || "";
+}
+
+function groupDisplayName(group) {
+  return GROUP_META[group]?.name || group || "未分类";
+}
+
+function groupFullName(group) {
+  return GROUP_META[group]?.fullName || groupDisplayName(group);
+}
+
+function buildTracePath(record) {
+  const items = [
+    record.originalBottle,
+    record.parentBottle,
+    record.bottleNo,
+  ].filter(Boolean);
+  return items.filter((item, index) => index === 0 || item !== items[index - 1]).join(" → ");
+}
+
+function getLocationLabel(record) {
+  return [record.cabinet, record.shelf, record.box, record.slot]
+    .filter(Boolean)
+    .join(" / ");
+}
+
+function getAnyLocationLabel(record) {
+  return getLocationLabel(record);
+}
+
+function statusClass(status) {
+  return STATUS_CLASS[status] || "pending";
+}
+
+function originalStatusClass(status) {
+  return status === "原瓶" ? "verified" : "pending";
+}
+
+function dateInputValue(value) {
+  const text = String(value || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return text;
+  }
+  return "";
+}
+
+function pruneSelections() {
+  const ids = new Set(appState.records.map((record) => record.id));
+  const originalIds = new Set(
+    appState.originalBottles.map((record) => record.id),
+  );
+  const labelKeys = new Set([
+    ...appState.records.map((record) => labelEntityKey("record", record.id)),
+    ...appState.originalBottles.map((record) =>
+      labelEntityKey("original", record.id),
+    ),
+  ]);
+  selectedForPrint = new Set(
+    [...selectedForPrint].filter((key) => labelKeys.has(key)),
+  );
+  if (labelPreviewId && !labelKeys.has(labelPreviewId)) {
+    labelPreviewId = null;
+  }
+  if (activeRecordId && !ids.has(activeRecordId)) {
+    activeRecordId = null;
+  }
+  if (activeOriginalId && !originalIds.has(activeOriginalId)) {
+    activeOriginalId = null;
+  }
+}
+
+function addActivity(type, message, recordId = "") {
+  appState.activity.unshift({
+    id: makeId(),
+    type,
+    message,
+    recordId,
+    at: new Date().toISOString(),
+  });
+  appState.activity = appState.activity.slice(0, 300);
+}
+
+function openSettings() {
+  updateStorageHealth();
+  updateSupabaseAuthUI();
+  $("#editTokenInput").value = editToken;
+  $("#settingsDialog").showModal();
+  renderIcons();
+}
+
+function saveEditToken() {
+  editToken = $("#editTokenInput").value.trim();
+  if (editToken) {
+    localStorage.setItem(EDIT_TOKEN_KEY, editToken);
+    showToast("编辑口令已保存在本机浏览器");
+    setConnection(apiConnected ? "connected" : "offline", "编辑口令已保存");
+  } else {
+    localStorage.removeItem(EDIT_TOKEN_KEY);
+    showToast("编辑口令为空");
+  }
+}
+
+function clearEditToken() {
+  editToken = "";
+  localStorage.removeItem(EDIT_TOKEN_KEY);
+  $("#editTokenInput").value = "";
+  showToast("编辑口令已清除");
+}
+
+function updateSupabaseAuthUI() {
+  if (backendMode !== "supabase") return;
+  $("#supabaseAuthStatus").textContent = supabaseUser
+    ? `已登录：${supabaseUser.email || "云端用户"}，可以修改数据。`
+    : "未登录，只能查看。";
+  $("#supabaseSignInButton").hidden = Boolean(supabaseUser);
+  $("#supabaseSignUpButton").hidden = Boolean(supabaseUser);
+  $("#supabaseSignOutButton").hidden = !supabaseUser;
+}
+
+async function supabaseSignIn() {
+  if (!supabaseClient) return;
+  const email = $("#supabaseEmail").value.trim();
+  const password = $("#supabasePassword").value;
+  if (!email || !password) {
+    showToast("请输入邮箱和密码");
+    return;
+  }
+  const { error } = await supabaseClient.auth.signInWithPassword({
+    email,
+    password,
+  });
+  if (error) {
+    showToast(`登录失败：${error.message}`);
+    return;
+  }
+  showToast("云端登录成功");
+}
+
+async function supabaseSignUp() {
+  if (!supabaseClient) return;
+  const email = $("#supabaseEmail").value.trim();
+  const password = $("#supabasePassword").value;
+  if (!email || password.length < 6) {
+    showToast("请输入邮箱，密码至少 6 位");
+    return;
+  }
+  const { data, error } = await supabaseClient.auth.signUp({
+    email,
+    password,
+  });
+  if (error) {
+    showToast(`注册失败：${error.message}`);
+    return;
+  }
+  showToast(
+    data.session
+      ? "注册成功"
+      : "注册成功，请到邮箱完成验证后登录",
+  );
+}
+
+async function supabaseSignOut() {
+  if (!supabaseClient) return;
+  await supabaseClient.auth.signOut();
+  showToast("已退出云端账号");
+}
+
+function clearSamples() {
+  const count = appState.records.filter((record) => record.isSample).length;
+  if (!count) {
+    showToast("没有示例数据");
+    return;
+  }
+  if (!window.confirm(`清除 ${count} 条示例记录？`)) return;
+  appState.records = appState.records.filter((record) => !record.isSample);
+  addActivity("maintenance", `清除 ${count} 条示例记录`);
+  pruneSelections();
+  $("#settingsDialog").close();
+  renderAll();
+  persistState();
+  showToast("示例数据已清除");
+}
+
+function clearAllRecords() {
+  const total = appState.records.length + appState.originalBottles.length;
+  if (!total) {
+    showToast("当前没有记录");
+    return;
+  }
+  if (
+    !window.confirm(
+      `删除全部 ${appState.originalBottles.length} 条原瓶和 ${appState.records.length} 条分瓶记录？建议先导出 JSON 备份。`,
+    )
+  ) {
+    return;
+  }
+  appState.records = [];
+  appState.originalBottles = [];
+  appState.activity = [];
+  selectedForPrint.clear();
+  labelPreviewId = null;
+  $("#settingsDialog").close();
+  renderAll();
+  persistState();
+  showToast("全部记录已删除");
+}
+
+function exportJson() {
+  const payload = {
+    ...appState,
+    meta: {
+      ...appState.meta,
+      exportedAt: new Date().toISOString(),
+      app: "沈阳大学生命科学与工程学院双翅目标本库",
+    },
+  };
+  downloadBlob(
+    JSON.stringify(payload, null, 2),
+    `specimen-locator-${dateStamp()}.json`,
+    "application/json;charset=utf-8",
+  );
+  showToast("JSON 备份已导出");
+}
+
+function exportCsv() {
+  if (!appState.records.length) {
+    showToast("没有可导出的记录");
+    return;
+  }
+  const columns = [
+    "bottleNo",
+    "originalBottle",
+    "parentBottle",
+    "group",
+    "family",
+    "familyLatin",
+    "subfamily",
+    "genusChinese",
+    "genus",
+    "subgenus",
+    "speciesGroup",
+    "species",
+    "rank",
+    "detStatus",
+    "taxonVerified",
+    "determiner",
+    "detDate",
+    "collectionDate",
+    "locality",
+    "collector",
+    "method",
+    "habitat",
+    "bottleType",
+    "quantity",
+    "dnaId",
+    "cabinet",
+    "shelf",
+    "box",
+    "slot",
+    "notes",
+    "updatedAt",
+  ];
+  const header = columns.join(",");
+  const rows = appState.records.map((record) =>
+    columns.map((column) => csvEscape(record[column] ?? "")).join(","),
+  );
+  downloadBlob(
+    `\uFEFF${[header, ...rows].join("\r\n")}`,
+    `specimen-locator-${dateStamp()}.csv`,
+    "text/csv;charset=utf-8",
+  );
+  showToast("CSV 已导出");
+}
+
+function exportOriginalCsv() {
+  if (!appState.originalBottles.length) {
+    showToast("没有可导出的原瓶记录");
+    return;
+  }
+  const columns = [
+    "bottleNo",
+    "collectionNo",
+    "collectionDate",
+    "collector",
+    "collectionTime",
+    "method",
+    "country",
+    "province",
+    "county",
+    "locality",
+    "labelLocality",
+    "habitat",
+    "elevationStart",
+    "longitudeStart",
+    "latitudeStart",
+    "preservationStatus",
+    "preservationLocation",
+    "preservationMethod",
+    "quantity",
+    "cabinet",
+    "shelf",
+    "box",
+    "slot",
+    "status",
+    "notes",
+    "sourceSheet",
+    "sourceRow",
+    "updatedAt",
+  ];
+  const header = columns.join(",");
+  const rows = appState.originalBottles.map((record) =>
+    columns.map((column) => csvEscape(record[column] ?? "")).join(","),
+  );
+  downloadBlob(
+    `\uFEFF${[header, ...rows].join("\r\n")}`,
+    `original-bottles-${dateStamp()}.csv`,
+    "text/csv;charset=utf-8",
+  );
+  showToast("原瓶 CSV 已导出");
+}
+
+function importJson(event) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result));
+      if (!Array.isArray(parsed.records)) {
+        throw new Error("缺少 records 数组");
+      }
+      if (
+        !window.confirm(
+          `导入后将替换当前 ${appState.records.length} 条记录，是否继续？`,
+        )
+      ) {
+        return;
+      }
+      replaceState(parsed);
+      addActivity("maintenance", "从 JSON 备份恢复数据");
+      $("#settingsDialog").close();
+      renderAll();
+      persistState();
+      showToast("备份已导入");
+    } catch (error) {
+      showToast(`导入失败：${error.message}`);
+    }
+  };
+  reader.readAsText(file, "utf-8");
+}
+
+function downloadBlob(content, filename, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+function csvEscape(value) {
+  const text = String(value);
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replaceAll('"', '""')}"`;
+  }
+  return text;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+}
+
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2400);
+}
+
+function emptyStateHtml(icon, title, detail) {
+  return `
+    <div class="empty-state">
+      <i data-lucide="${escapeHtml(icon)}"></i>
+      <strong>${escapeHtml(title)}</strong>
+      <span>${escapeHtml(detail)}</span>
+    </div>
+  `;
+}
+
+function groupRecords(records, keyFn) {
+  const map = new Map();
+  records.forEach((record) => {
+    const key = keyFn(record);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(record);
+  });
+  return map;
+}
+
+function countBy(records, keyFn) {
+  const map = new Map();
+  records.forEach((record) => {
+    const key = keyFn(record);
+    map.set(key, (map.get(key) || 0) + 1);
+  });
+  return map;
+}
+
+function uniqueSorted(values) {
+  return [...new Set(values.filter(Boolean))].sort((a, b) =>
+    String(a).localeCompare(String(b), "zh-CN", { numeric: true }),
+  );
+}
+
+function formatShortDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function formatDateTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function toMillis(value) {
+  const time = new Date(value || 0).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+function dateStamp() {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function makeId() {
+  if (window.crypto?.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+  return `record-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}

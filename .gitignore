@@ -1,0 +1,22 @@
+# Local collection data and backups
+data/*.json
+data/*.json.*
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Vercel and Node
+.vercel/
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Local logs and generated review files
+*.log
+server.out.log
+server.err.log
