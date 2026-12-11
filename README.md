@@ -2,6 +2,18 @@
 
 一个用于瓶级标本管理、鉴定记录、存放位置查询和两签打印的本地网页工具。
 
+公开网址：
+
+```text
+https://pxxxxr.github.io/diptera-collection/
+```
+
+代码仓库：
+
+```text
+https://github.com/pxxxxr/diptera-collection
+```
+
 GitHub + Vercel 部署见 [DEPLOY_VERCEL.md](./DEPLOY_VERCEL.md)。
 
 不使用 Vercel 的 GitHub Pages + Supabase 方案见 [DEPLOY_GITHUB_PAGES_SUPABASE.md](./DEPLOY_GITHUB_PAGES_SUPABASE.md)。
