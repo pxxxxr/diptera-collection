@@ -1908,6 +1908,19 @@ function buildPrintSet(record) {
 }
 
 function buildCollectionLabel(record) {
+  const importedLines = record.collectionLabel?.lines;
+  if (Array.isArray(importedLines) && importedLines.length) {
+    const lines = importedLines
+      .map((line, index) => {
+        const strong =
+          index === 0 || index === importedLines.length - 1
+            ? " collection-line-strong"
+            : "";
+        return `<div class="collection-line${strong}">${escapeHtml(line)}</div>`;
+      })
+      .join("");
+    return `<article class="print-label collection-label imported-collection-label">${lines}</article>`;
+  }
   const collection = resolveCollectionData(record);
   const badge = provinceBadge(collection.province);
   const firstLine = [
