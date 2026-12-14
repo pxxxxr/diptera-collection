@@ -982,10 +982,13 @@
         </section>
         <section class="settings-section supabase-auth-section" id="supabaseAuthSection" hidden>
           <div>
-            <h3>云端编辑账号</h3>
+            <h3>邀请制云端编辑</h3>
             <p id="supabaseAuthStatus">未登录，只能查看。</p>
           </div>
-          <div class="supabase-auth-form">
+          <div class="supabase-auth-form" id="supabaseLoginPanel">
+            <p class="supabase-auth-help">
+              编辑账号由管理员邀请。收到邀请邮件后，请直接打开邮件中的链接并设置密码。
+            </p>
             <input
               id="supabaseEmail"
               type="email"
@@ -1002,11 +1005,33 @@
               <button class="button secondary compact" type="button" id="supabaseSignInButton">
                 登录
               </button>
-              <button class="button ghost compact" type="button" id="supabaseSignUpButton">
-                注册
+              <button class="button ghost compact" type="button" id="supabaseForgotPasswordButton">
+                忘记密码
               </button>
-              <button class="button ghost compact" type="button" id="supabaseSignOutButton" hidden>
-                退出
+            </div>
+          </div>
+          <div class="supabase-auth-form" id="supabasePasswordPanel" hidden>
+            <p class="supabase-auth-help">
+              首次接受邀请或需要修改密码时，请在这里设置新密码。
+            </p>
+            <input
+              id="supabaseNewPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="新密码（至少8位）"
+            />
+            <input
+              id="supabaseConfirmPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="再次输入新密码"
+            />
+            <div class="settings-actions">
+              <button class="button secondary compact" type="button" id="supabaseSetPasswordButton">
+                保存新密码
+              </button>
+              <button class="button ghost compact" type="button" id="supabaseSignOutButton">
+                退出账号
               </button>
             </div>
           </div>

@@ -22,13 +22,15 @@ anon public key
 在 Supabase Authentication 中：
 
 1. 启用 Email/Password 登录。
-2. 先创建实验室编辑账号。
-3. 正式使用后关闭公开 Signup，只由管理员邀请或创建账号。
+2. 关闭公开 Signup，网站不允许访客自行注册。
+3. 在 Authentication → Users 中点击 Invite user，填写对方邮箱。
+4. 在 Authentication → URL Configuration 中把 Site URL 设为公开网站地址。
+5. 受邀者打开邀请邮件中的链接，网站会要求设置登录密码。
 
 当前 RLS 规则允许：
 
 - 匿名用户读取全部数据
-- 已登录用户新增和修改整份状态
+- 被邀请并已设置密码的用户新增和修改整份状态
 - 未登录用户不能写入
 
 如果需要更细的管理员/编辑者权限，可以继续增加 `allowed_editors` 表。
@@ -67,9 +69,9 @@ https://USERNAME.github.io/REPOSITORY/
 
 ## 5. 导入现有数据
 
-1. 先在 Supabase 注册或创建实验室编辑账号。
+1. 在 Supabase Authentication → Users 中邀请实验室编辑账号。
 2. 打开 GitHub Pages 网站。
-3. 在“数据与设置”中登录云端账号。
+3. 受邀者打开邀请邮件，设置密码；以后在“数据与设置”中登录。
 4. 导入本地导出的 JSON。
 5. 刷新页面并确认数据已保存。
 6. 退出登录，确认匿名状态只能查看，不能修改。

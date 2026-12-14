@@ -941,6 +941,13 @@ tbody tr:last-child td {
   font-size: var(--font-xs);
 }
 
+.supabase-auth-help {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: var(--font-xs);
+  line-height: 1.55;
+}
+
 .supabase-auth-form .settings-actions {
   justify-content: flex-start;
 }

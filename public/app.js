@@ -173,6 +173,7 @@ let backendMode = "local";
 let supabaseClient = null;
 let supabaseUser = null;
 let supabaseStateId = "main";
+let pendingAuthAction = "";
 let a4Items = [];
 let activeA4ItemId = null;
 let a4Columns = 7;
@@ -208,6 +209,10 @@ async function initializeBackend() {
   ) {
     backendMode = "supabase";
     supabaseStateId = config.stateId || "main";
+    const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+    const queryParams = new URLSearchParams(location.search);
+    pendingAuthAction =
+      hashParams.get("type") || queryParams.get("type") || "";
     supabaseClient = window.supabase.createClient(
       config.supabaseUrl,
       config.supabaseAnonKey,
@@ -219,11 +224,16 @@ async function initializeBackend() {
     } = await supabaseClient.auth.getSession();
     supabaseUser = session?.user || null;
     updateSupabaseAuthUI();
-    supabaseClient.auth.onAuthStateChange((_event, nextSession) => {
+    handlePendingAuthAction();
+    supabaseClient.auth.onAuthStateChange((event, nextSession) => {
+      if (event === "PASSWORD_RECOVERY") {
+        pendingAuthAction = "recovery";
+      }
       supabaseUser = nextSession?.user || null;
       updateSupabaseAuthUI();
       if (backendMode === "supabase" && supabaseUser) {
         setConnection("connected", "云端可编辑");
+        handlePendingAuthAction();
       }
     });
   } else {
@@ -400,7 +410,14 @@ function bindEvents() {
   $("#saveEditTokenButton").addEventListener("click", saveEditToken);
   $("#clearEditTokenButton").addEventListener("click", clearEditToken);
   $("#supabaseSignInButton").addEventListener("click", supabaseSignIn);
-  $("#supabaseSignUpButton").addEventListener("click", supabaseSignUp);
+  $("#supabaseForgotPasswordButton").addEventListener(
+    "click",
+    supabaseResetPassword,
+  );
+  $("#supabaseSetPasswordButton").addEventListener(
+    "click",
+    supabaseSetPassword,
+  );
   $("#supabaseSignOutButton").addEventListener("click", supabaseSignOut);
   $("#clearSamplesButton").addEventListener("click", clearSamples);
   $("#clearAllButton").addEventListener("click", clearAllRecords);
@@ -3327,12 +3344,26 @@ function clearEditToken() {
 
 function updateSupabaseAuthUI() {
   if (backendMode !== "supabase") return;
+  const signedIn = Boolean(supabaseUser);
   $("#supabaseAuthStatus").textContent = supabaseUser
-    ? `已登录：${supabaseUser.email || "云端用户"}，可以修改数据。`
-    : "未登录，只能查看。";
-  $("#supabaseSignInButton").hidden = Boolean(supabaseUser);
-  $("#supabaseSignUpButton").hidden = Boolean(supabaseUser);
-  $("#supabaseSignOutButton").hidden = !supabaseUser;
+    ? `已登录：${supabaseUser.email || "云端用户"}，现在可以修改数据。`
+    : "未登录，网站内容仍可公开查看。";
+  $("#supabaseLoginPanel").hidden = signedIn;
+  $("#supabasePasswordPanel").hidden = !signedIn;
+  $("#supabaseSignOutButton").hidden = !signedIn;
+}
+
+function handlePendingAuthAction() {
+  if (!supabaseUser || !pendingAuthAction) return;
+  const action = pendingAuthAction;
+  pendingAuthAction = "";
+  setTimeout(() => {
+    openSettings();
+    $("#supabaseNewPassword").focus();
+    showToast(
+      action === "invite" ? "邀请已接受，请设置登录密码" : "请设置新密码",
+    );
+  }, 0);
 }
 
 async function supabaseSignIn() {
@@ -3354,35 +3385,58 @@ async function supabaseSignIn() {
   showToast("云端登录成功");
 }
 
-async function supabaseSignUp() {
+function authRedirectUrl() {
+  return `${location.origin}${location.pathname}`;
+}
+
+async function supabaseResetPassword() {
   if (!supabaseClient) return;
   const email = $("#supabaseEmail").value.trim();
-  const password = $("#supabasePassword").value;
-  if (!email || password.length < 6) {
-    showToast("请输入邮箱，密码至少 6 位");
+  if (!email) {
+    showToast("请先填写登录邮箱");
     return;
   }
-  const { data, error } = await supabaseClient.auth.signUp({
-    email,
-    password,
-    options: {
-      emailRedirectTo: `${location.origin}${location.pathname}`,
-    },
+  const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+    redirectTo: authRedirectUrl(),
   });
   if (error) {
-    showToast(`注册失败：${error.message}`);
+    showToast(`发送失败：${error.message}`);
     return;
   }
-  showToast(
-    data.session
-      ? "注册成功"
-      : "注册成功，请到邮箱完成验证后登录",
-  );
+  showToast("密码重置邮件已发送，请到邮箱打开链接");
+}
+
+async function supabaseSetPassword() {
+  if (!supabaseClient || !supabaseUser) {
+    showToast("请先通过邀请链接登录");
+    return;
+  }
+  const password = $("#supabaseNewPassword").value;
+  const confirmation = $("#supabaseConfirmPassword").value;
+  if (password.length < 8) {
+    showToast("新密码至少需要 8 位");
+    return;
+  }
+  if (password !== confirmation) {
+    showToast("两次输入的密码不一致");
+    return;
+  }
+  const { error } = await supabaseClient.auth.updateUser({ password });
+  if (error) {
+    showToast(`密码设置失败：${error.message}`);
+    return;
+  }
+  $("#supabaseNewPassword").value = "";
+  $("#supabaseConfirmPassword").value = "";
+  showToast("密码已设置，可以正常登录和修改数据");
 }
 
 async function supabaseSignOut() {
   if (!supabaseClient) return;
   await supabaseClient.auth.signOut();
+  $("#supabasePassword").value = "";
+  $("#supabaseNewPassword").value = "";
+  $("#supabaseConfirmPassword").value = "";
   showToast("已退出云端账号");
 }
 
