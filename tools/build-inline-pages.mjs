@@ -10,7 +10,6 @@ const publicDir = path.join(root, "public");
 const indexPath = path.join(publicDir, "index.html");
 const assets = {
   css: path.join(publicDir, "styles.css"),
-  lucide: path.join(publicDir, "vendor", "lucide.min.js"),
   supabase: path.join(publicDir, "vendor", "supabase.js"),
   config: path.join(publicDir, "config.js"),
   app: path.join(publicDir, "app.js"),
@@ -20,7 +19,7 @@ const safeScript = (content) =>
   content.replace(/<\/script/gi, "<\\/script");
 
 let html = await fs.readFile(indexPath, "utf8");
-const [css, lucide, supabase, config, app] = await Promise.all(
+const [css, supabase, config, app] = await Promise.all(
   Object.values(assets).map((file) => fs.readFile(file, "utf8")),
 );
 
@@ -39,9 +38,19 @@ if (bodyCloseIndex < 0) {
 }
 const inlineScripts = [
   `    <script>\n${safeScript(config)}\n    </script>`,
-  `    <script>\n${safeScript(lucide)}\n    </script>`,
   `    <script>\n${safeScript(supabase)}\n    </script>`,
   `    <script>\n${safeScript(app)}\n    </script>`,
+  `    <script>
+      (() => {
+        const script = document.createElement("script");
+        script.src = "./vendor/lucide.min.js?async=1";
+        script.async = true;
+        script.onload = () => {
+          if (typeof renderIcons === "function") renderIcons();
+        };
+        document.head.appendChild(script);
+      })();
+    </script>`,
 ].join("\n");
 html =
   html.slice(0, bodyCloseIndex) +
