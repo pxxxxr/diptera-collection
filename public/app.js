@@ -224,21 +224,6 @@ async function initializeBackend() {
     );
     $("#supabaseAuthSection").hidden = false;
     $("#editTokenSettingsSection").hidden = true;
-    const {
-      data: { session },
-    } = await supabaseClient.auth.getSession();
-    supabaseUser = session?.user || null;
-    updateSupabaseAuthUI();
-    handlePendingAuthAction();
-    if (authError) {
-      setTimeout(() => {
-        showToast("邀请链接无效或已经使用，请发送新的邀请");
-      }, 0);
-    } else if (pendingAuthAction && !supabaseUser) {
-      setTimeout(() => {
-        showToast("邀请登录未完成，请重新打开邀请邮件中的链接");
-      }, 0);
-    }
     supabaseClient.auth.onAuthStateChange((event, nextSession) => {
       if (event === "PASSWORD_RECOVERY") {
         pendingAuthAction = "recovery";
@@ -250,6 +235,29 @@ async function initializeBackend() {
         handlePendingAuthAction();
       }
     });
+    supabaseClient.auth
+      .getSession()
+      .then(({ data: { session }, error }) => {
+        if (error) throw error;
+        supabaseUser = session?.user || null;
+        updateSupabaseAuthUI();
+        handlePendingAuthAction();
+        if (authError) {
+          setTimeout(() => {
+            showToast("邀请链接无效或已经使用，请发送新的邀请");
+          }, 0);
+        } else if (pendingAuthAction && !supabaseUser) {
+          setTimeout(() => {
+            showToast("邀请登录未完成，请重新打开邀请邮件中的链接");
+          }, 0);
+        }
+      })
+      .catch((error) => {
+        console.error("读取云端登录状态失败", error);
+        setTimeout(() => {
+          showToast("云端登录状态读取失败，请重新加载页面");
+        }, 0);
+      });
   } else {
     backendMode = "local";
     $("#supabaseAuthSection").hidden = true;
