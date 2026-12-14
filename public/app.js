@@ -3421,7 +3421,29 @@ async function supabaseSetPassword() {
     showToast("两次输入的密码不一致");
     return;
   }
-  const { error } = await supabaseClient.auth.updateUser({ password });
+  const button = $("#supabaseSetPasswordButton");
+  button.disabled = true;
+  button.textContent = "正在保存…";
+  showToast("正在保存密码，请稍候");
+  let result;
+  try {
+    result = await Promise.race([
+      supabaseClient.auth.updateUser({ password }),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("网络响应超时，请稍后重试")),
+          30000,
+        ),
+      ),
+    ]);
+  } catch (error) {
+    showToast(`密码设置失败：${error.message}`);
+    return;
+  } finally {
+    button.disabled = false;
+    button.textContent = "保存新密码";
+  }
+  const { error } = result;
   if (error) {
     showToast(`密码设置失败：${error.message}`);
     return;
