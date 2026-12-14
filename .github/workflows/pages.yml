@@ -46,6 +46,17 @@ jobs:
             );
           '
 
+      - name: Stamp static asset fallback version
+        env:
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const file = "public/index.html";
+            const html = fs.readFileSync(file, "utf8");
+            fs.writeFileSync(file, html.replaceAll("__BUILD_SHA__", process.env.BUILD_SHA));
+          '
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

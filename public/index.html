@@ -8,14 +8,82 @@
       content="沈阳大学生命科学与工程学院双翅目标本库的瓶级定位、鉴定记录与两签打印工具"
     />
     <title>沈阳大学生命科学与工程学院双翅目标本库</title>
+    <meta name="diptera-build-sha" content="__BUILD_SHA__" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="stylesheet" href="./styles.css" />
-    <script src="./vendor/lucide.min.js" defer></script>
-    <script src="./vendor/supabase.js" defer></script>
-    <script src="./config.js" defer></script>
-    <script src="./app.js" defer></script>
+    <style>
+      .boot-screen {
+        position: fixed;
+        z-index: 100000;
+        inset: 0;
+        display: grid;
+        padding: 24px;
+        place-items: center;
+        color: #173d31;
+        background: #edf1ec;
+        font-family: "Microsoft YaHei", sans-serif;
+      }
+      .boot-card {
+        width: min(420px, 100%);
+        padding: 24px;
+        text-align: center;
+        background: #ffffff;
+        border: 1px solid #cbd5ce;
+        border-radius: 8px;
+      }
+      .boot-card strong {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 18px;
+      }
+      .boot-card span {
+        display: block;
+        color: #5d6d64;
+        font-size: 13px;
+        line-height: 1.7;
+      }
+      .boot-actions {
+        display: flex;
+        margin-top: 16px;
+        justify-content: center;
+        gap: 8px;
+      }
+      .boot-actions button {
+        min-height: 34px;
+        padding: 6px 14px;
+        cursor: pointer;
+        color: #173d31;
+        background: #ffffff;
+        border: 1px solid #9daea3;
+        border-radius: 6px;
+      }
+      .boot-actions button.primary {
+        color: #ffffff;
+        background: #215e4b;
+        border-color: #215e4b;
+      }
+    </style>
+    <link
+      rel="stylesheet"
+      href="./styles.css"
+      data-fallback="https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@__BUILD_SHA__/public/styles.css"
+      onerror="this.onerror=null;this.href=this.dataset.fallback"
+    />
   </head>
   <body>
+    <div class="boot-screen" id="bootScreen" role="status" aria-live="polite">
+      <div class="boot-card">
+        <strong>正在打开双翅目标本库</strong>
+        <span id="bootMessage">正在加载页面组件…</span>
+        <div class="boot-actions">
+          <button class="primary" id="bootRetryButton" type="button" hidden>
+            重新加载
+          </button>
+          <button id="bootContinueButton" type="button" hidden>
+            仍然进入
+          </button>
+        </div>
+      </div>
+    </div>
     <div class="app-shell">
       <aside class="sidebar" id="sidebar">
         <div class="brand">
@@ -1225,5 +1293,125 @@
     <noscript>
       <div class="noscript">此页面需要启用 JavaScript。</div>
     </noscript>
+    <script>
+      (() => {
+        const screen = document.querySelector("#bootScreen");
+        const message = document.querySelector("#bootMessage");
+        const retry = document.querySelector("#bootRetryButton");
+        const continueButton = document.querySelector("#bootContinueButton");
+        const buildSha =
+          document.querySelector('meta[name="diptera-build-sha"]')?.content || "";
+        const buildRef =
+          buildSha && !buildSha.startsWith("__") ? buildSha : "main";
+        const fallbackBase = `https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@${buildRef}/public`;
+        let domReady = false;
+
+        document.addEventListener(
+          "DOMContentLoaded",
+          () => {
+            domReady = true;
+          },
+          { capture: true, once: true },
+        );
+
+        retry.addEventListener("click", () => location.reload());
+        continueButton.addEventListener("click", () => screen.remove());
+
+        const loadScript = (src, timeoutMs = 10000) =>
+          new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            let settled = false;
+            const timer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              script.remove();
+              reject(new Error(`加载超时：${src}`));
+            }, timeoutMs);
+            script.src = src;
+            script.async = false;
+            script.onload = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve();
+            };
+            script.onerror = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              script.remove();
+              reject(new Error(`加载失败：${src}`));
+            };
+            document.head.appendChild(script);
+          });
+
+        const loadWithFallback = async (localPath, fallbackPath) => {
+          try {
+            await loadScript(`${localPath}?boot=1`);
+          } catch (error) {
+            if (!fallbackPath) throw error;
+            message.textContent = "主站响应较慢，正在切换备用线路…";
+            await loadScript(`${fallbackPath}?boot=1`, 15000);
+          }
+        };
+
+        const showRetry = () => {
+          message.textContent =
+            "页面组件未能完整加载。请检查网络后重新加载，或使用备用线路。";
+          retry.hidden = false;
+          continueButton.hidden = false;
+        };
+
+        (async () => {
+          message.textContent = "正在加载页面组件…";
+          await Promise.all([
+            loadWithFallback(
+              "./vendor/lucide.min.js",
+              `${fallbackBase}/vendor/lucide.min.js`,
+            ),
+            loadWithFallback(
+              "./vendor/supabase.js",
+              `${fallbackBase}/vendor/supabase.js`,
+            ),
+            loadScript("./config.js?boot=1", 10000).catch(() =>
+              loadScript(`./config.js?boot=retry-${Date.now()}`, 10000),
+            ),
+          ]);
+          message.textContent = "正在加载标本库程序…";
+          await loadWithFallback("./app.js", `${fallbackBase}/app.js`);
+          if (domReady) {
+            document.dispatchEvent(new Event("DOMContentLoaded"));
+          }
+          message.textContent = "正在读取云端标本数据…";
+          continueButton.hidden = false;
+          const startedAt = Date.now();
+          const timer = setInterval(() => {
+            if (
+              document.documentElement.dataset.appReady === "true" ||
+              !document.body.contains(screen)
+            ) {
+              clearInterval(timer);
+              screen.remove();
+              return;
+            }
+            if (Date.now() - startedAt > 12000) {
+              message.textContent =
+                "云端数据响应较慢。登录与设置密码仍可继续使用。";
+            }
+          }, 300);
+          setTimeout(() => {
+            if (
+              document.body.contains(screen) &&
+              document.documentElement.dataset.appReady !== "true"
+            ) {
+              showRetry();
+            }
+          }, 35000);
+        })().catch((error) => {
+          console.error(error);
+          showRetry();
+        });
+      })();
+    </script>
   </body>
 </html>
