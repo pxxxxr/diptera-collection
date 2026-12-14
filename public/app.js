@@ -184,6 +184,16 @@ let toastTimer = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
+function withTimeout(promise, timeoutMs, message) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 document.addEventListener("DOMContentLoaded", init);
 
 async function init() {
@@ -213,6 +223,8 @@ async function initializeBackend() {
     const queryParams = new URLSearchParams(location.search);
     pendingAuthAction =
       hashParams.get("type") || queryParams.get("type") || "";
+    const authAccessToken = hashParams.get("access_token") || "";
+    const authRefreshToken = hashParams.get("refresh_token") || "";
     const authError =
       hashParams.get("error_description") ||
       queryParams.get("error_description") ||
@@ -221,6 +233,13 @@ async function initializeBackend() {
     supabaseClient = window.supabase.createClient(
       config.supabaseUrl,
       config.supabaseAnonKey,
+      {
+        auth: {
+          detectSessionInUrl: false,
+          persistSession: true,
+          autoRefreshToken: true,
+        },
+      },
     );
     $("#supabaseAuthSection").hidden = false;
     $("#editTokenSettingsSection").hidden = true;
@@ -235,13 +254,22 @@ async function initializeBackend() {
         handlePendingAuthAction();
       }
     });
-    supabaseClient.auth
-      .getSession()
+    const sessionPromise =
+      authAccessToken && authRefreshToken
+        ? supabaseClient.auth.setSession({
+            access_token: authAccessToken,
+            refresh_token: authRefreshToken,
+          })
+        : supabaseClient.auth.getSession();
+    withTimeout(sessionPromise, 15000, "登录状态读取超时，请刷新页面")
       .then(({ data: { session }, error }) => {
         if (error) throw error;
         supabaseUser = session?.user || null;
         updateSupabaseAuthUI();
         handlePendingAuthAction();
+        if (authAccessToken) {
+          history.replaceState(null, "", `${location.pathname}${location.search}`);
+        }
         if (authError) {
           setTimeout(() => {
             showToast("邀请链接无效或已经使用，请发送新的邀请");
@@ -614,11 +642,16 @@ async function loadState() {
 
 async function loadSupabaseState() {
   try {
-    const { data, error } = await supabaseClient
+    const query = supabaseClient
       .from("app_state")
       .select("data")
       .eq("id", supabaseStateId)
       .maybeSingle();
+    const { data, error } = await withTimeout(
+      query,
+      20000,
+      "云端数据读取超时",
+    );
     if (error) throw error;
     replaceState(
       data?.data || {
