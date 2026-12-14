@@ -63,6 +63,7 @@
       }
     </style>
     <link
+      id="appStylesheet"
       rel="stylesheet"
       href="./styles.css"
       data-fallback="https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@__BUILD_SHA__/public/styles.css"
@@ -70,6 +71,7 @@
     />
   </head>
   <body>
+    <!-- BOOT_FALLBACK_START -->
     <div class="boot-screen" id="bootScreen" role="status" aria-live="polite">
       <div class="boot-card">
         <strong>正在打开双翅目标本库</strong>
@@ -84,6 +86,7 @@
         </div>
       </div>
     </div>
+    <!-- BOOT_FALLBACK_END -->
     <div class="app-shell">
       <aside class="sidebar" id="sidebar">
         <div class="brand">
@@ -1293,6 +1296,7 @@
     <noscript>
       <div class="noscript">此页面需要启用 JavaScript。</div>
     </noscript>
+    <!-- BOOT_FALLBACK_START -->
     <script>
       (() => {
         const screen = document.querySelector("#bootScreen");
@@ -1419,5 +1423,6 @@
         });
       })();
     </script>
+    <!-- BOOT_FALLBACK_END -->
   </body>
 </html>
