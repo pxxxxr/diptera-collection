@@ -1301,9 +1301,12 @@
         const continueButton = document.querySelector("#bootContinueButton");
         const buildSha =
           document.querySelector('meta[name="diptera-build-sha"]')?.content || "";
+        const hasBuildSha = buildSha && !buildSha.startsWith("__");
         const buildRef =
-          buildSha && !buildSha.startsWith("__") ? buildSha : "main";
-        const fallbackBase = `https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@${buildRef}/public`;
+          hasBuildSha ? buildSha : "main";
+        const remoteBase = `https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@${buildRef}/public`;
+        const primaryBase = hasBuildSha ? remoteBase : ".";
+        const fallbackBase = hasBuildSha ? "." : remoteBase;
         let domReady = false;
 
         document.addEventListener(
@@ -1317,7 +1320,7 @@
         retry.addEventListener("click", () => location.reload());
         continueButton.addEventListener("click", () => screen.remove());
 
-        const loadScript = (src, timeoutMs = 10000) =>
+        const loadScript = (src, timeoutMs = 8000) =>
           new Promise((resolve, reject) => {
             const script = document.createElement("script");
             let settled = false;
@@ -1366,19 +1369,22 @@
           message.textContent = "正在加载页面组件…";
           await Promise.all([
             loadWithFallback(
-              "./vendor/lucide.min.js",
+              `${primaryBase}/vendor/lucide.min.js`,
               `${fallbackBase}/vendor/lucide.min.js`,
             ),
             loadWithFallback(
-              "./vendor/supabase.js",
+              `${primaryBase}/vendor/supabase.js`,
               `${fallbackBase}/vendor/supabase.js`,
             ),
-            loadScript("./config.js?boot=1", 10000).catch(() =>
-              loadScript(`./config.js?boot=retry-${Date.now()}`, 10000),
+            loadScript("./config.js?boot=1", 8000).catch(() =>
+              loadScript(`./config.js?boot=retry-${Date.now()}`, 8000),
             ),
           ]);
           message.textContent = "正在加载标本库程序…";
-          await loadWithFallback("./app.js", `${fallbackBase}/app.js`);
+          await loadWithFallback(
+            `${primaryBase}/app.js`,
+            `${fallbackBase}/app.js`,
+          );
           if (domReady) {
             document.dispatchEvent(new Event("DOMContentLoaded"));
           }
