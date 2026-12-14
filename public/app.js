@@ -213,6 +213,11 @@ async function initializeBackend() {
     const queryParams = new URLSearchParams(location.search);
     pendingAuthAction =
       hashParams.get("type") || queryParams.get("type") || "";
+    const authError =
+      hashParams.get("error_description") ||
+      queryParams.get("error_description") ||
+      hashParams.get("error_code") ||
+      queryParams.get("error_code");
     supabaseClient = window.supabase.createClient(
       config.supabaseUrl,
       config.supabaseAnonKey,
@@ -225,6 +230,15 @@ async function initializeBackend() {
     supabaseUser = session?.user || null;
     updateSupabaseAuthUI();
     handlePendingAuthAction();
+    if (authError) {
+      setTimeout(() => {
+        showToast("邀请链接无效或已经使用，请发送新的邀请");
+      }, 0);
+    } else if (pendingAuthAction && !supabaseUser) {
+      setTimeout(() => {
+        showToast("邀请登录未完成，请重新打开邀请邮件中的链接");
+      }, 0);
+    }
     supabaseClient.auth.onAuthStateChange((event, nextSession) => {
       if (event === "PASSWORD_RECOVERY") {
         pendingAuthAction = "recovery";
