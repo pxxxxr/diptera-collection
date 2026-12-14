@@ -948,6 +948,14 @@ tbody tr:last-child td {
   line-height: 1.55;
 }
 
+.supabase-password-status[data-state="success"] {
+  color: var(--accent-strong);
+}
+
+.supabase-password-status[data-state="error"] {
+  color: #a23838;
+}
+
 .supabase-auth-form .settings-actions {
   justify-content: flex-start;
 }

@@ -3415,10 +3415,19 @@ function handlePendingAuthAction() {
   setTimeout(() => {
     openSettings();
     $("#supabaseNewPassword").focus();
+    setSupabasePasswordStatus("请设置登录密码后继续使用。");
     showToast(
       action === "invite" ? "邀请已接受，请设置登录密码" : "请设置新密码",
     );
   }, 0);
+}
+
+function setSupabasePasswordStatus(message, state = "") {
+  const status = $("#supabasePasswordStatus");
+  status.hidden = !message;
+  status.textContent = message;
+  if (state) status.dataset.state = state;
+  else delete status.dataset.state;
 }
 
 async function supabaseSignIn() {
@@ -3479,6 +3488,7 @@ async function supabaseSetPassword() {
   const button = $("#supabaseSetPasswordButton");
   button.disabled = true;
   button.textContent = "正在保存…";
+  setSupabasePasswordStatus("正在保存密码，请稍候…");
   showToast("正在保存密码，请稍候");
   let result;
   try {
@@ -3492,6 +3502,7 @@ async function supabaseSetPassword() {
       ),
     ]);
   } catch (error) {
+    setSupabasePasswordStatus(`密码设置失败：${error.message}`, "error");
     showToast(`密码设置失败：${error.message}`);
     return;
   } finally {
@@ -3500,11 +3511,13 @@ async function supabaseSetPassword() {
   }
   const { error } = result;
   if (error) {
+    setSupabasePasswordStatus(`密码设置失败：${error.message}`, "error");
     showToast(`密码设置失败：${error.message}`);
     return;
   }
   $("#supabaseNewPassword").value = "";
   $("#supabaseConfirmPassword").value = "";
+  setSupabasePasswordStatus("密码已设置，可以正常登录和修改数据。", "success");
   showToast("密码已设置，可以正常登录和修改数据");
 }
 
@@ -3514,6 +3527,7 @@ async function supabaseSignOut() {
   $("#supabasePassword").value = "";
   $("#supabaseNewPassword").value = "";
   $("#supabaseConfirmPassword").value = "";
+  setSupabasePasswordStatus("");
   showToast("已退出云端账号");
 }
 
