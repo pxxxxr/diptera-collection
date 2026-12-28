@@ -10,7 +10,7 @@ const publicDir = path.join(root, "public");
 const indexPath = path.join(publicDir, "index.html");
 const assets = {
   css: path.join(publicDir, "styles.css"),
-  supabase: path.join(publicDir, "vendor", "supabase.js"),
+  cloudClient: path.join(publicDir, "cloud-client.js"),
   config: path.join(publicDir, "config.js"),
   app: path.join(publicDir, "app.js"),
 };
@@ -19,9 +19,29 @@ const safeScript = (content) =>
   content.replace(/<\/script/gi, "<\\/script");
 
 let html = await fs.readFile(indexPath, "utf8");
-const [css, supabase, config, app] = await Promise.all(
+const [cssSource, cloudClientSource, configSource, appSource] = await Promise.all(
   Object.values(assets).map((file) => fs.readFile(file, "utf8")),
 );
+let minify = null;
+try {
+  ({ transform: minify } = await import("esbuild"));
+} catch {
+  minify = null;
+}
+const optimize = async (content, loader) => {
+  if (!minify) return content;
+  const result = await minify(content, {
+    loader,
+    minify: true,
+    legalComments: "none",
+    target: ["es2020"],
+  });
+  return result.code;
+};
+const css = await optimize(cssSource, "css");
+const cloudClient = await optimize(cloudClientSource, "js");
+const config = await optimize(configSource, "js");
+const app = await optimize(appSource, "js");
 
 html = html.replace(
   /<link\s+id="appStylesheet"[\s\S]*?\/>/,
@@ -38,8 +58,13 @@ if (bodyCloseIndex < 0) {
 }
 const inlineScripts = [
   `    <script>\n${safeScript(config)}\n    </script>`,
-  `    <script>\n${safeScript(supabase)}\n    </script>`,
+  `    <script>\n${safeScript(cloudClient)}\n    </script>`,
   `    <script>\n${safeScript(app)}\n    </script>`,
+  `    <script>
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      }
+    </script>`,
   `    <script>
       (() => {
         const script = document.createElement("script");

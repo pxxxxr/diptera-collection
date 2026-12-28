@@ -23,6 +23,13 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install build tools
+        run: npm install --no-audit --no-fund
+
       - name: Generate Supabase public config
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}

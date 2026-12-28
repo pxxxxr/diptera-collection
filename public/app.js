@@ -129,6 +129,10 @@ const VIEW_META = {
     title: "两签打印",
     subtitle: "2.5 × 0.8 cm 采集签与定位签",
   },
+  audit: {
+    title: "操作日志",
+    subtitle: "谁在何时修改了哪些标本",
+  },
 };
 
 const STATUS_CLASS = {
@@ -142,6 +146,7 @@ const appState = {
   originalBottles: [],
   records: [],
   activity: [],
+  auditLog: [],
   meta: {},
 };
 
@@ -159,6 +164,9 @@ let originalFilters = {
   status: "",
   preservation: "",
   province: "",
+};
+let auditFilters = {
+  q: "",
 };
 let activeRecordId = null;
 let activeOriginalId = null;
@@ -180,6 +188,8 @@ let a4Columns = 7;
 let a4Zoom = 1.2;
 let saveChain = Promise.resolve();
 let toastTimer = null;
+let auditBaseline = { original: new Map(), record: new Map() };
+let pendingAuditMessage = "";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -202,8 +212,21 @@ async function init() {
   await initializeBackend();
   bindEvents();
   buildStaticFamilyControls();
-  await loadState();
   const hashView = location.hash.replace("#", "");
+  if (backendMode === "supabase") {
+    loadCachedState();
+    setView(VIEW_META[hashView] ? hashView : "dashboard", false);
+    renderAll();
+    renderIcons();
+    document.documentElement.dataset.appReady = "true";
+    setConnection("connected", "正在同步云端数据");
+    loadSupabaseState().finally(() => {
+      renderAll();
+      renderIcons();
+    });
+    return;
+  }
+  await loadState();
   setView(VIEW_META[hashView] ? hashView : "dashboard", false);
   renderAll();
   renderIcons();
@@ -215,7 +238,7 @@ async function initializeBackend() {
   if (
     config.supabaseUrl &&
     config.supabaseAnonKey &&
-    window.supabase?.createClient
+    window.DipteraCloud?.createClient
   ) {
     backendMode = "supabase";
     supabaseStateId = config.stateId || "main";
@@ -230,7 +253,7 @@ async function initializeBackend() {
       queryParams.get("error_description") ||
       hashParams.get("error_code") ||
       queryParams.get("error_code");
-    supabaseClient = window.supabase.createClient(
+    supabaseClient = window.DipteraCloud.createClient(
       config.supabaseUrl,
       config.supabaseAnonKey,
       {
@@ -321,6 +344,9 @@ function bindEvents() {
     if (currentView === "bottles") {
       filters.q = query;
       renderBottleTable();
+    } else if (currentView === "audit") {
+      auditFilters.q = query;
+      renderAuditLog();
     } else {
       originalFilters.q = query;
       if (currentView !== "originals") {
@@ -446,6 +472,7 @@ function bindEvents() {
   $("#exportJsonButton").addEventListener("click", exportJson);
   $("#exportCsvButton").addEventListener("click", exportCsv);
   $("#exportOriginalCsvButton").addEventListener("click", exportOriginalCsv);
+  $("#exportAuditCsvButton").addEventListener("click", exportAuditCsv);
   $("#exportCsvSettingsButton").addEventListener("click", exportCsv);
   $("#exportOriginalCsvSettingsButton").addEventListener(
     "click",
@@ -640,6 +667,34 @@ async function loadState() {
   });
 }
 
+function loadCachedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      replaceState({
+        originalBottles: [],
+        records: [],
+        activity: [],
+        auditLog: [],
+        meta: { version: 4, updatedAt: new Date().toISOString() },
+      });
+      return false;
+    }
+    replaceState(JSON.parse(raw));
+    return true;
+  } catch (error) {
+    console.warn("读取本地缓存失败", error);
+    replaceState({
+      originalBottles: [],
+      records: [],
+      activity: [],
+      auditLog: [],
+      meta: { version: 4, updatedAt: new Date().toISOString() },
+    });
+    return false;
+  }
+}
+
 async function loadSupabaseState() {
   try {
     const query = supabaseClient
@@ -658,6 +713,7 @@ async function loadSupabaseState() {
         records: [],
         originalBottles: [],
         activity: [],
+        auditLog: [],
         meta: {
           version: 4,
           name: "沈阳大学生命科学与工程学院双翅目标本库",
@@ -691,13 +747,30 @@ function replaceState(nextState) {
   appState.activity = Array.isArray(nextState?.activity)
     ? nextState.activity
     : [];
+  appState.auditLog = Array.isArray(nextState?.auditLog)
+    ? nextState.auditLog
+    : [];
   appState.meta = nextState?.meta && typeof nextState.meta === "object"
     ? nextState.meta
     : {};
+  captureAuditBaseline();
   pruneSelections();
 }
 
 function persistState(message = "") {
+  if (backendMode !== "supabase" || supabaseUser) {
+    const actionMessage = message || pendingAuditMessage;
+    pendingAuditMessage = "";
+    const auditEntries = buildAuditEntries(actionMessage);
+    if (auditEntries.length) {
+      appState.auditLog = [
+        ...auditEntries,
+        ...(appState.auditLog || []),
+      ].slice(0, 1200);
+      renderAuditLog();
+    }
+    captureAuditBaseline();
+  }
   appState.meta.updatedAt = new Date().toISOString();
   writeLocalBackup();
   setConnection(apiConnected ? "connected" : "offline", "保存中");
@@ -802,16 +875,25 @@ function setView(view, updateHash = true) {
   $("#viewTitle").textContent = VIEW_META[view].title;
   $("#viewSubtitle").textContent = VIEW_META[view].subtitle;
   $("#globalSearch").value =
-    view === "originals" ? originalFilters.q : filters.q;
+    view === "originals"
+      ? originalFilters.q
+      : view === "audit"
+        ? auditFilters.q
+        : filters.q;
   $("#globalSearch").placeholder =
     view === "originals"
       ? "搜原瓶号、采集地、生境"
-      : "搜瓶号、分类、位置";
+      : view === "audit"
+        ? "搜操作人、瓶号、修改内容"
+        : "搜瓶号、分类、位置";
   if (updateHash) {
     history.replaceState(null, "", `#${view}`);
   }
   if (view === "labels") {
     renderLabelView();
+  }
+  if (view === "audit") {
+    renderAuditLog();
   }
   renderIcons();
 }
@@ -828,6 +910,7 @@ function renderAll() {
   renderBottleTable();
   renderStorageView();
   renderLabelView();
+  renderAuditLog();
   updateLabelPrintSummary();
   renderOriginalDatalist();
   updateStorageHealth();
@@ -3359,7 +3442,426 @@ function pruneSelections() {
   }
 }
 
+const AUDIT_IGNORED_FIELDS = new Set([
+  "id",
+  "recordType",
+  "createdAt",
+  "updatedAt",
+  "history",
+  "sourceRaw",
+  "sourceHistory",
+  "sourceFile",
+  "sourceSheet",
+  "sourceRow",
+  "sourceColumn",
+  "collectionLabel",
+  "collectionLabelVariants",
+  "isSample",
+  "sourceYear",
+  "year",
+]);
+
+const AUDIT_FIELD_LABELS = {
+  bottleNo: "瓶号",
+  barcode: "条形码",
+  collectionNo: "采集号",
+  status: "状态",
+  preservationStatus: "保藏状态",
+  preservationLocation: "保藏地点",
+  preservationMethod: "保藏方式",
+  cabinet: "柜",
+  shelf: "层",
+  box: "盒",
+  slot: "格位",
+  notes: "备注",
+  collector: "采集人",
+  collectionDate: "采集日期",
+  collectionTime: "采集时段",
+  method: "采集方法",
+  country: "国家",
+  province: "省份",
+  county: "区县",
+  locality: "地点",
+  labelLocality: "标签地点",
+  habitat: "生境",
+  elevationStart: "起点海拔",
+  elevationEnd: "终点海拔",
+  longitudeStart: "起点经度",
+  latitudeStart: "起点纬度",
+  longitudeEnd: "终点经度",
+  latitudeEnd: "终点纬度",
+  specimenAttribute: "标本属性",
+  quantity: "个体数量",
+  dataEntryBy: "录入员",
+  dataEntryDate: "录入日期",
+  originalBottle: "原瓶号",
+  parentBottle: "上一瓶号",
+  parentRecordId: "父记录",
+  group: "类群",
+  family: "科",
+  familyLatin: "科拉丁名",
+  subfamily: "亚科",
+  subfamilyLatin: "亚科拉丁名",
+  genusChinese: "属中文名",
+  genus: "属拉丁名",
+  subgenus: "亚属",
+  speciesGroup: "种团",
+  species: "种",
+  rank: "鉴定阶元",
+  detStatus: "鉴定状态",
+  taxonVerified: "分类已核对",
+  determiner: "鉴定人",
+  detDate: "鉴定日期",
+  bottleType: "瓶类型",
+  dnaId: "DNA 编号",
+  sourceStatus: "原始状态",
+};
+
+const AUDIT_PRESERVATION_FIELDS = new Set([
+  "preservationStatus",
+  "preservationLocation",
+  "preservationMethod",
+]);
+
+const AUDIT_LOCATION_FIELDS = new Set(["cabinet", "shelf", "box", "slot"]);
+
+const AUDIT_TAXONOMY_FIELDS = new Set([
+  "group",
+  "family",
+  "familyLatin",
+  "subfamily",
+  "subfamilyLatin",
+  "genusChinese",
+  "genus",
+  "subgenus",
+  "speciesGroup",
+  "species",
+  "rank",
+  "detStatus",
+  "taxonVerified",
+  "determiner",
+  "detDate",
+]);
+
+function auditSnapshot(record) {
+  const snapshot = {};
+  Object.keys(record || {})
+    .sort()
+    .forEach((key) => {
+      if (AUDIT_IGNORED_FIELDS.has(key)) return;
+      const value = record[key];
+      if (value === undefined) return;
+      snapshot[key] =
+        value === null
+          ? ""
+          : typeof value === "object"
+            ? JSON.stringify(value)
+            : String(value);
+    });
+  return snapshot;
+}
+
+function captureAuditBaseline() {
+  auditBaseline = {
+    original: new Map(
+      appState.originalBottles.map((record) => [
+        record.id,
+        {
+          bottleNo: record.bottleNo || record.barcode || record.id,
+          snapshot: auditSnapshot(record),
+        },
+      ]),
+    ),
+    record: new Map(
+      appState.records.map((record) => [
+        record.id,
+        {
+          bottleNo: record.bottleNo || record.id,
+          snapshot: auditSnapshot(record),
+        },
+      ]),
+    ),
+  };
+}
+
+function auditText(value, limit = 220) {
+  const text =
+    value === null || value === undefined || value === ""
+      ? "（空）"
+      : String(value);
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+function auditChanges(before, after) {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const changes = [];
+  keys.forEach((key) => {
+    const oldValue = before[key] ?? "";
+    const newValue = after[key] ?? "";
+    if (oldValue === newValue) return;
+    changes.push({
+      field: key,
+      label: AUDIT_FIELD_LABELS[key] || key,
+      before: auditText(oldValue),
+      after: auditText(newValue),
+    });
+  });
+  return changes;
+}
+
+function auditActor() {
+  if (supabaseUser) {
+    const email = supabaseUser.email || "云端用户";
+    return {
+      id: supabaseUser.id || email,
+      email: supabaseUser.email || "",
+      label: email,
+    };
+  }
+  return backendMode === "supabase"
+    ? { id: "anonymous", email: "", label: "匿名用户" }
+    : { id: "local", email: "", label: "本地用户" };
+}
+
+function auditActionForChanges(changes) {
+  const fields = changes.map((change) => change.field);
+  if (fields.every((field) => AUDIT_PRESERVATION_FIELDS.has(field))) {
+    return "修改保藏状态";
+  }
+  if (fields.every((field) => AUDIT_LOCATION_FIELDS.has(field))) {
+    return "调整存放位置";
+  }
+  if (fields.some((field) => AUDIT_TAXONOMY_FIELDS.has(field))) {
+    return "修改分类鉴定";
+  }
+  return "修改标本";
+}
+
+function createAuditEntry({
+  action,
+  entity,
+  recordId = "",
+  bottleNo = "",
+  message = "",
+  changes = [],
+}) {
+  const actor = auditActor();
+  return {
+    id: makeId(),
+    at: new Date().toISOString(),
+    actorId: actor.id,
+    actorEmail: actor.email,
+    actorLabel: actor.label,
+    action,
+    entity,
+    recordId,
+    bottleNo,
+    message,
+    changes: changes.slice(0, 30),
+  };
+}
+
+function appendAuditEntry(entry) {
+  appState.auditLog = [
+    createAuditEntry(entry),
+    ...(appState.auditLog || []),
+  ].slice(0, 1200);
+  renderAuditLog();
+}
+
+function buildAuditEntries(message = "") {
+  const currentMaps = {
+    original: new Map(
+      appState.originalBottles.map((record) => [record.id, record]),
+    ),
+    record: new Map(appState.records.map((record) => [record.id, record])),
+  };
+  const entries = [];
+
+  ["original", "record"].forEach((entity) => {
+    const baseline = auditBaseline[entity];
+    const current = currentMaps[entity];
+    const entityName = entity === "original" ? "原瓶" : "分瓶";
+
+    current.forEach((record, id) => {
+      const before = baseline.get(id);
+      const bottleNo = record.bottleNo || record.barcode || id;
+      if (!before) {
+        entries.push({
+          action: `新增${entityName}`,
+          entity,
+          recordId: id,
+          bottleNo,
+          message,
+          changes: [],
+        });
+        return;
+      }
+      const afterSnapshot = auditSnapshot(record);
+      const changes = auditChanges(before.snapshot, afterSnapshot);
+      if (!changes.length) return;
+      entries.push({
+        action: auditActionForChanges(changes),
+        entity,
+        recordId: id,
+        bottleNo,
+        message,
+        changes,
+      });
+    });
+
+    baseline.forEach((before, id) => {
+      if (current.has(id)) return;
+      entries.push({
+        action: `删除${entityName}`,
+        entity,
+        recordId: id,
+        bottleNo: before.bottleNo || id,
+        message,
+        changes: [],
+      });
+    });
+  });
+
+  if (!entries.length) return [];
+  if (entries.length <= 20) {
+    return entries.map(createAuditEntry);
+  }
+
+  const counts = countBy(entries, (entry) => entry.action);
+  const summary = [...counts.entries()]
+    .map(([action, count]) => `${action} ${count} 条`)
+    .join("，");
+  return [
+    createAuditEntry({
+      action: "批量变更",
+      entity: "mixed",
+      bottleNo: `${entries.length} 条`,
+      message: message || summary,
+      changes: [],
+    }),
+  ];
+}
+
+function auditSearchText(entry) {
+  return [
+    entry.actorLabel,
+    entry.actorEmail,
+    entry.action,
+    entry.bottleNo,
+    entry.message,
+    ...(entry.changes || []).flatMap((change) => [
+      change.label,
+      change.before,
+      change.after,
+    ]),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function filteredAuditLog() {
+  const query = auditFilters.q.trim().toLowerCase();
+  return [...(appState.auditLog || [])]
+    .sort((a, b) => toMillis(b.at) - toMillis(a.at))
+    .filter((entry) => !query || auditSearchText(entry).includes(query));
+}
+
+function auditChangeHtml(entry) {
+  if (!entry.changes?.length) {
+    return `<span class="audit-summary">${escapeHtml(entry.message || "—")}</span>`;
+  }
+  return `<div class="audit-change-list">${entry.changes
+    .map(
+      (change) => `
+        <div class="audit-change">
+          <span class="audit-field">${escapeHtml(change.label)}</span>
+          <span class="audit-before">${escapeHtml(change.before)}</span>
+          <span class="audit-arrow">→</span>
+          <span class="audit-after">${escapeHtml(change.after)}</span>
+        </div>
+      `,
+    )
+    .join("")}</div>`;
+}
+
+function renderAuditLog() {
+  const body = $("#auditTableBody");
+  if (!body) return;
+  const entries = filteredAuditLog();
+  const visible = entries.slice(0, 500);
+  $("#auditResultCount").textContent = String(entries.length);
+  $("#auditResultNote").textContent =
+    entries.length > visible.length
+      ? `显示最近 ${visible.length} 条`
+      : "按时间倒序";
+  body.innerHTML = visible.length
+    ? visible
+        .map(
+          (entry) => `
+            <tr>
+              <td>${escapeHtml(formatDateTime(entry.at))}</td>
+              <td>
+                <strong class="audit-actor">${escapeHtml(entry.actorLabel || "未知用户")}</strong>
+                ${
+                  entry.actorEmail && entry.actorEmail !== entry.actorLabel
+                    ? `<span class="audit-email">${escapeHtml(entry.actorEmail)}</span>`
+                    : ""
+                }
+              </td>
+              <td>
+                <span class="audit-action">${escapeHtml(entry.action || "修改")}</span>
+                ${
+                  entry.message && entry.changes?.length
+                    ? `<span class="audit-email">${escapeHtml(entry.message)}</span>`
+                    : ""
+                }
+              </td>
+              <td><strong>${escapeHtml(entry.bottleNo || "—")}</strong></td>
+              <td>${auditChangeHtml(entry)}</td>
+            </tr>
+          `,
+        )
+        .join("")
+    : `<tr><td colspan="5"><div class="audit-empty">暂无符合条件的操作记录</div></td></tr>`;
+}
+
+function exportAuditCsv() {
+  const entries = filteredAuditLog();
+  if (!entries.length) {
+    showToast("没有可导出的操作日志");
+    return;
+  }
+  const header = ["时间", "操作人", "邮箱", "动作", "瓶号", "修改内容"].join(",");
+  const rows = entries.map((entry) => {
+    const changes = (entry.changes || [])
+      .map(
+        (change) =>
+          `${change.label}: ${change.before} -> ${change.after}`,
+      )
+      .join("；");
+    return [
+      entry.at,
+      entry.actorLabel,
+      entry.actorEmail,
+      entry.action,
+      entry.bottleNo,
+      changes || entry.message,
+    ]
+      .map((value) => csvEscape(value ?? ""))
+      .join(",");
+  });
+  downloadBlob(
+    `\uFEFF${[header, ...rows].join("\r\n")}`,
+    `operation-audit-${dateStamp()}.csv`,
+    "text/csv;charset=utf-8",
+  );
+  showToast("操作日志 CSV 已导出");
+}
+
 function addActivity(type, message, recordId = "") {
+  pendingAuditMessage = message;
   appState.activity.unshift({
     id: makeId(),
     type,
@@ -3703,8 +4205,27 @@ function importJson(event) {
       ) {
         return;
       }
+      const previousAuditLog = [...(appState.auditLog || [])];
       replaceState(parsed);
+      appState.auditLog = [
+        ...(appState.auditLog || []),
+        ...previousAuditLog,
+      ]
+        .filter(
+          (entry, index, list) =>
+            entry?.id &&
+            list.findIndex((candidate) => candidate?.id === entry.id) === index,
+        )
+        .sort((a, b) => toMillis(b.at) - toMillis(a.at))
+        .slice(0, 1200);
       addActivity("maintenance", "从 JSON 备份恢复数据");
+      appendAuditEntry({
+        action: "导入备份",
+        entity: "mixed",
+        bottleNo: `${appState.originalBottles.length + appState.records.length} 条`,
+        message: "从 JSON 备份恢复数据",
+      });
+      captureAuditBaseline();
       $("#settingsDialog").close();
       renderAll();
       persistState();

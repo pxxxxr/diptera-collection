@@ -120,6 +120,10 @@
             <i data-lucide="tags"></i>
             <span>两签打印</span>
           </button>
+          <button class="nav-item" type="button" data-view="audit">
+            <i data-lucide="history"></i>
+            <span>操作日志</span>
+          </button>
         </nav>
 
         <div class="sidebar-spacer"></div>
@@ -640,6 +644,40 @@
                 <div class="a4-pages" id="a4Pages"></div>
               </div>
             </section>
+          </section>
+
+          <section class="view" id="view-audit">
+            <div class="bottle-toolbar">
+              <div class="result-summary">
+                <strong id="auditResultCount">0</strong>
+                <span>条操作记录</span>
+                <span class="sample-note" id="auditResultNote">按时间倒序</span>
+              </div>
+              <div class="toolbar-actions">
+                <button
+                  class="button tertiary compact"
+                  type="button"
+                  id="exportAuditCsvButton"
+                >
+                  <i data-lucide="download"></i>
+                  <span>导出日志 CSV</span>
+                </button>
+              </div>
+            </div>
+            <div class="table-shell bottle-table-shell">
+              <table class="bottle-table audit-table">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>操作人</th>
+                    <th>动作</th>
+                    <th>瓶号</th>
+                    <th>修改内容</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody"></tbody>
+              </table>
+            </div>
           </section>
         </div>
       </main>
@@ -1375,16 +1413,16 @@
           continueButton.hidden = false;
         };
 
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        }
+
         (async () => {
           message.textContent = "正在加载页面组件…";
           await Promise.all([
             loadWithFallback(
-              `${primaryBase}/vendor/lucide.min.js`,
-              `${fallbackBase}/vendor/lucide.min.js`,
-            ),
-            loadWithFallback(
-              `${primaryBase}/vendor/supabase.js`,
-              `${fallbackBase}/vendor/supabase.js`,
+              `${primaryBase}/cloud-client.js`,
+              `${fallbackBase}/cloud-client.js`,
             ),
             loadScript("./config.js?boot=1", 8000).catch(() =>
               loadScript(`./config.js?boot=retry-${Date.now()}`, 8000),
@@ -1395,6 +1433,13 @@
             `${primaryBase}/app.js`,
             `${fallbackBase}/app.js`,
           );
+          const lucideScript = document.createElement("script");
+          lucideScript.src = `${primaryBase}/vendor/lucide.min.js?async=1`;
+          lucideScript.async = true;
+          lucideScript.onload = () => {
+            if (typeof renderIcons === "function") renderIcons();
+          };
+          document.head.appendChild(lucideScript);
           if (domReady) {
             document.dispatchEvent(new Event("DOMContentLoaded"));
           }

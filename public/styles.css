@@ -975,6 +975,95 @@ tbody tr:last-child td {
   min-width: 1080px;
 }
 
+.audit-table {
+  min-width: 1040px;
+}
+
+.audit-table td {
+  vertical-align: top;
+}
+
+.audit-actor {
+  display: block;
+  color: var(--ink);
+  font-size: var(--font-xs);
+}
+
+.audit-email {
+  display: block;
+  max-width: 220px;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  color: #245444;
+  background: #edf5f0;
+  border: 1px solid #cfe0d6;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.audit-change-list {
+  display: grid;
+  gap: 4px;
+}
+
+.audit-change {
+  display: flex;
+  align-items: baseline;
+  max-width: 520px;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.audit-field {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.audit-before {
+  color: #8b4d45;
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+
+.audit-arrow {
+  color: var(--muted);
+}
+
+.audit-after {
+  color: #245444;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.audit-summary {
+  display: block;
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.audit-empty {
+  padding: 32px;
+  color: var(--muted);
+  text-align: center;
+}
+
 .original-place {
   display: block;
   max-width: 260px;

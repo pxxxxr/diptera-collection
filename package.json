@@ -10,6 +10,9 @@
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2"
   },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
   "engines": {
     "node": ">=20"
   }
