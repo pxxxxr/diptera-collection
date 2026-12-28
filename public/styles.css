@@ -976,7 +976,7 @@ tbody tr:last-child td {
 }
 
 .audit-table {
-  min-width: 1040px;
+  min-width: 760px;
 }
 
 .audit-table td {
@@ -2133,7 +2133,7 @@ input[type="checkbox"] {
 }
 
 .settings-modal {
-  width: min(640px, calc(100vw - 32px));
+  width: min(900px, calc(100vw - 32px));
 }
 
 .settings-body {
@@ -2163,6 +2163,67 @@ input[type="checkbox"] {
 .danger-zone {
   padding-top: 20px;
   border-top: 1px solid var(--line);
+}
+
+.audit-settings-section {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.audit-settings-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.audit-settings-heading p {
+  max-width: 560px;
+}
+
+.audit-settings-search {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+}
+
+.audit-settings-search svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.audit-settings-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 0;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font-size: var(--font-xs);
+}
+
+.audit-settings-table {
+  max-height: 360px;
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.audit-settings-table .audit-table {
+  min-width: 760px;
 }
 
 .toast {
@@ -2416,6 +2477,10 @@ input[type="checkbox"] {
   }
 
   .settings-section {
+    flex-direction: column;
+  }
+
+  .audit-settings-heading {
     flex-direction: column;
   }
 

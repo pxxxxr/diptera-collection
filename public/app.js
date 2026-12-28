@@ -129,10 +129,6 @@ const VIEW_META = {
     title: "两签打印",
     subtitle: "2.5 × 0.8 cm 采集签与定位签",
   },
-  audit: {
-    title: "操作日志",
-    subtitle: "谁在何时修改了哪些标本",
-  },
 };
 
 const STATUS_CLASS = {
@@ -344,9 +340,6 @@ function bindEvents() {
     if (currentView === "bottles") {
       filters.q = query;
       renderBottleTable();
-    } else if (currentView === "audit") {
-      auditFilters.q = query;
-      renderAuditLog();
     } else {
       originalFilters.q = query;
       if (currentView !== "originals") {
@@ -473,6 +466,10 @@ function bindEvents() {
   $("#exportCsvButton").addEventListener("click", exportCsv);
   $("#exportOriginalCsvButton").addEventListener("click", exportOriginalCsv);
   $("#exportAuditCsvButton").addEventListener("click", exportAuditCsv);
+  $("#auditSearchInput").addEventListener("input", (event) => {
+    auditFilters.q = event.target.value.trim();
+    renderAuditLog();
+  });
   $("#exportCsvSettingsButton").addEventListener("click", exportCsv);
   $("#exportOriginalCsvSettingsButton").addEventListener(
     "click",
@@ -875,25 +872,16 @@ function setView(view, updateHash = true) {
   $("#viewTitle").textContent = VIEW_META[view].title;
   $("#viewSubtitle").textContent = VIEW_META[view].subtitle;
   $("#globalSearch").value =
-    view === "originals"
-      ? originalFilters.q
-      : view === "audit"
-        ? auditFilters.q
-        : filters.q;
+    view === "originals" ? originalFilters.q : filters.q;
   $("#globalSearch").placeholder =
     view === "originals"
       ? "搜原瓶号、采集地、生境"
-      : view === "audit"
-        ? "搜操作人、瓶号、修改内容"
-        : "搜瓶号、分类、位置";
+      : "搜瓶号、分类、位置";
   if (updateHash) {
     history.replaceState(null, "", `#${view}`);
   }
   if (view === "labels") {
     renderLabelView();
-  }
-  if (view === "audit") {
-    renderAuditLog();
   }
   renderIcons();
 }
@@ -3876,6 +3864,8 @@ function openSettings() {
   updateStorageHealth();
   updateSupabaseAuthUI();
   $("#editTokenInput").value = editToken;
+  $("#auditSearchInput").value = auditFilters.q;
+  renderAuditLog();
   $("#settingsDialog").showModal();
   renderIcons();
 }

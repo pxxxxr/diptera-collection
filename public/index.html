@@ -120,10 +120,6 @@
             <i data-lucide="tags"></i>
             <span>两签打印</span>
           </button>
-          <button class="nav-item" type="button" data-view="audit">
-            <i data-lucide="history"></i>
-            <span>操作日志</span>
-          </button>
         </nav>
 
         <div class="sidebar-spacer"></div>
@@ -646,39 +642,6 @@
             </section>
           </section>
 
-          <section class="view" id="view-audit">
-            <div class="bottle-toolbar">
-              <div class="result-summary">
-                <strong id="auditResultCount">0</strong>
-                <span>条操作记录</span>
-                <span class="sample-note" id="auditResultNote">按时间倒序</span>
-              </div>
-              <div class="toolbar-actions">
-                <button
-                  class="button tertiary compact"
-                  type="button"
-                  id="exportAuditCsvButton"
-                >
-                  <i data-lucide="download"></i>
-                  <span>导出日志 CSV</span>
-                </button>
-              </div>
-            </div>
-            <div class="table-shell bottle-table-shell">
-              <table class="bottle-table audit-table">
-                <thead>
-                  <tr>
-                    <th>时间</th>
-                    <th>操作人</th>
-                    <th>动作</th>
-                    <th>瓶号</th>
-                    <th>修改内容</th>
-                  </tr>
-                </thead>
-                <tbody id="auditTableBody"></tbody>
-              </table>
-            </div>
-          </section>
         </div>
       </main>
     </div>
@@ -1177,6 +1140,49 @@
             >
               清除
             </button>
+          </div>
+        </section>
+        <section class="settings-section audit-settings-section">
+          <div class="audit-settings-heading">
+            <div>
+              <h3>操作日志</h3>
+              <p>
+                记录谁在何时修改了瓶号、鉴定、位置或保藏状态。
+                <span id="auditResultCount">0</span>
+                条记录 · <span id="auditResultNote">按时间倒序</span>
+              </p>
+            </div>
+            <button
+              class="button secondary compact"
+              type="button"
+              id="exportAuditCsvButton"
+            >
+              <i data-lucide="download"></i>
+              <span>导出日志 CSV</span>
+            </button>
+          </div>
+          <label class="audit-settings-search">
+            <i data-lucide="search"></i>
+            <input
+              id="auditSearchInput"
+              type="search"
+              autocomplete="off"
+              placeholder="搜操作人、瓶号、修改内容"
+            />
+          </label>
+          <div class="audit-settings-table">
+            <table class="bottle-table audit-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>操作人</th>
+                  <th>动作</th>
+                  <th>瓶号</th>
+                  <th>修改内容</th>
+                </tr>
+              </thead>
+              <tbody id="auditTableBody"></tbody>
+            </table>
           </div>
         </section>
       </div>
