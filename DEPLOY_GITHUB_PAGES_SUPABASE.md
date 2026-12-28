@@ -83,3 +83,12 @@ https://USERNAME.github.io/REPOSITORY/
 - 不要把 `service_role` key 写入网页或 GitHub。
 - 定期在 Supabase 创建数据库备份。
 - GitHub Pages 和 Supabase 在中国大陆的访问速度需要实际测试。
+
+## 7. 防止免费项目休眠
+
+Supabase 免费项目连续约 7 天没有 API 活动时可能自动休眠。仓库中的
+`.github/workflows/supabase-keepalive.yml` 每两天自动访问一次公开读取接口，
+不需要管理员每天登录网站。
+
+如果项目已经休眠，需要先在 Supabase 控制台点击恢复，再让定时任务继续保活。
+升级为 Supabase Pro 后项目不会自动休眠。
