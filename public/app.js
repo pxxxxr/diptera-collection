@@ -2358,7 +2358,7 @@ function clearA4Layout() {
   renderA4Editor();
 }
 
-const A4_PDF_DPI = 400;
+const A4_PDF_DPI = 600;
 const A4_PAGE_WIDTH_PT = 595.28;
 const A4_PAGE_HEIGHT_PT = 841.89;
 
@@ -2522,25 +2522,19 @@ function canvasToBlob(canvas, type, quality) {
   });
 }
 
-function packMonochromePage(ctx, width, height) {
+function grayscalePage(ctx, width, height) {
   const pixels = ctx.getImageData(0, 0, width, height).data;
-  const rowBytes = Math.ceil(width / 8);
-  const packed = new Uint8Array(rowBytes * height);
-  for (let y = 0; y < height; y += 1) {
-    const rowOffset = y * rowBytes;
-    for (let x = 0; x < width; x += 1) {
-      const offset = (y * width + x) * 4;
-      const luminance =
-        (pixels[offset] * 299 +
-          pixels[offset + 1] * 587 +
-          pixels[offset + 2] * 114) /
-        1000;
-      if (luminance >= 150) {
-        packed[rowOffset + (x >> 3)] |= 128 >> (x & 7);
-      }
-    }
+  const grayscale = new Uint8Array(width * height);
+  for (let offset = 0, index = 0; offset < pixels.length; offset += 4) {
+    grayscale[index] = Math.round(
+      (pixels[offset] * 299 +
+        pixels[offset + 1] * 587 +
+        pixels[offset + 2] * 114) /
+        1000,
+    );
+    index += 1;
   }
-  return packed;
+  return grayscale;
 }
 
 async function compressDeflate(bytes) {
@@ -2573,14 +2567,14 @@ async function renderA4PageImage(items, columns) {
 
   let image;
   if (typeof CompressionStream === "function") {
-    const packed = packMonochromePage(ctx, width, height);
+    const grayscale = grayscalePage(ctx, width, height);
     image = {
       width,
       height,
-      data: await compressDeflate(packed),
+      data: await compressDeflate(grayscale),
       filter: "FlateDecode",
       colorSpace: "DeviceGray",
-      bitsPerComponent: 1,
+      bitsPerComponent: 8,
     };
   } else {
     const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.95);
