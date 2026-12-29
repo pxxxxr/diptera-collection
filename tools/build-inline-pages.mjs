@@ -10,6 +10,7 @@ const publicDir = path.join(root, "public");
 const indexPath = path.join(publicDir, "index.html");
 const assets = {
   css: path.join(publicDir, "styles.css"),
+  lucide: path.join(publicDir, "vendor", "lucide.min.js"),
   cloudClient: path.join(publicDir, "cloud-client.js"),
   config: path.join(publicDir, "config.js"),
   app: path.join(publicDir, "app.js"),
@@ -19,7 +20,13 @@ const safeScript = (content) =>
   content.replace(/<\/script/gi, "<\\/script");
 
 let html = await fs.readFile(indexPath, "utf8");
-const [cssSource, cloudClientSource, configSource, appSource] = await Promise.all(
+const [
+  cssSource,
+  lucideSource,
+  cloudClientSource,
+  configSource,
+  appSource,
+] = await Promise.all(
   Object.values(assets).map((file) => fs.readFile(file, "utf8")),
 );
 let minify = null;
@@ -39,6 +46,7 @@ const optimize = async (content, loader) => {
   return result.code;
 };
 const css = await optimize(cssSource, "css");
+const lucide = await optimize(lucideSource, "js");
 const cloudClient = await optimize(cloudClientSource, "js");
 const config = await optimize(configSource, "js");
 const app = await optimize(appSource, "js");
@@ -59,54 +67,12 @@ if (bodyCloseIndex < 0) {
 const inlineScripts = [
   `    <script>\n${safeScript(config)}\n    </script>`,
   `    <script>\n${safeScript(cloudClient)}\n    </script>`,
+  `    <script>\n${safeScript(lucide)}\n    </script>`,
   `    <script>\n${safeScript(app)}\n    </script>`,
   `    <script>
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       }
-    </script>`,
-  `    <script>
-      (() => {
-        const buildSha =
-          document.querySelector('meta[name="diptera-build-sha"]')?.content || "";
-        const buildRef =
-          buildSha && !buildSha.startsWith("__") ? buildSha : "main";
-        const sources = [
-          "./vendor/lucide.min.js?async=1",
-          "https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@" +
-            buildRef +
-            "/public/vendor/lucide.min.js"
-        ];
-        let index = 0;
-        const loadNext = () => {
-          if (index >= sources.length) return;
-          const script = document.createElement("script");
-          let settled = false;
-          const timer = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            script.remove();
-            loadNext();
-          }, 8000);
-          script.src = sources[index++];
-          script.async = true;
-          script.onload = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            if (typeof renderIcons === "function") renderIcons();
-          };
-          script.onerror = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            script.remove();
-            loadNext();
-          };
-          document.head.appendChild(script);
-        };
-        loadNext();
-      })();
     </script>`,
 ].join("\n");
 html =
