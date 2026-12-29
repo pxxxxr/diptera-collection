@@ -827,13 +827,20 @@
                 <input
                   id="genusChinese"
                   name="genusChinese"
+                  list="taxonomyGenusChineseOptions"
                   autocomplete="off"
-                  placeholder="例如 丽蝇属"
+                  placeholder="输入或选择属中文名"
                 />
               </label>
               <label class="field">
                 <span>属拉丁名</span>
-                <input id="genus" name="genus" autocomplete="off" />
+                <input
+                  id="genus"
+                  name="genus"
+                  list="taxonomyGenusOptions"
+                  autocomplete="off"
+                  placeholder="输入或选择属拉丁名"
+                />
               </label>
               <label class="field">
                 <span>亚属</span>
@@ -852,8 +859,9 @@
                 <input
                   id="species"
                   name="species"
+                  list="taxonomySpeciesOptions"
                   autocomplete="off"
-                  placeholder="例如 vicina 或 sp. 01"
+                  placeholder="搜索物种拉丁名或中文名，也可填 sp. 01"
                 />
               </label>
               <label class="field">
@@ -877,6 +885,7 @@
             <div class="taxonomy-preview" id="taxonomyPreview">
               <span>分类核对</span>
               <strong>未填写鉴定</strong>
+              <small id="taxonomyCatalogStatus">最新物种名录尚未载入</small>
             </div>
             <label class="taxon-confirm">
               <input type="checkbox" id="taxonVerified" />
@@ -1335,6 +1344,9 @@
     </dialog>
 
     <datalist id="originalBottleOptions"></datalist>
+    <datalist id="taxonomyGenusOptions"></datalist>
+    <datalist id="taxonomyGenusChineseOptions"></datalist>
+    <datalist id="taxonomySpeciesOptions"></datalist>
     <input
       type="file"
       id="jsonFileInput"

@@ -2088,6 +2088,7 @@ input[type="checkbox"] {
 
 .taxonomy-preview {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
   margin-top: 14px;
@@ -2104,6 +2105,12 @@ input[type="checkbox"] {
 
 .taxonomy-preview strong {
   font-size: var(--font-xs);
+}
+
+.taxonomy-preview small {
+  width: 100%;
+  color: var(--muted);
+  font-size: 10px;
 }
 
 .taxon-confirm {

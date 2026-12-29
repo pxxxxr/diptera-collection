@@ -22,12 +22,12 @@ const GROUP_META = {
     familyLatin: "Phoridae",
   },
   ULI: {
-    short: "ULI",
+    short: "SEP",
     name: "鼓翅蝇",
     fullName: "鼓翅蝇类",
-    latin: "Ulidiidae",
+    latin: "Sepsidae",
     family: "鼓翅蝇科",
-    familyLatin: "Ulidiidae",
+    familyLatin: "Sepsidae",
   },
 };
 
@@ -49,8 +49,6 @@ const FAMILY_GROUPS = [
       ["寄蝇科", "Tachinidae"],
       ["短角寄蝇科", "Rhinophoridae"],
       ["狂蝇科", "Oestridae"],
-      ["皮蝇科", "Hypodermatidae"],
-      ["胃蝇科", "Gasterophilidae"],
     ],
   },
   {
@@ -64,9 +62,14 @@ const FAMILY_GROUPS = [
 ];
 
 const FAMILY_INDEX = new Map(
-  FAMILY_GROUPS.flatMap((group) =>
-    group.families.map(([name, latin]) => [name, latin]),
-  ),
+  [
+    ...FAMILY_GROUPS.flatMap((group) =>
+      group.families.map(([name, latin]) => [name, latin]),
+    ),
+    ["蚤蝇科", "Phoridae"],
+    ["鼓翅蝇科", "Sepsidae"],
+    ["斑蝇科", "Ulidiidae"],
+  ],
 );
 
 const FAMILY_CODE_BY_LATIN = {
@@ -85,6 +88,7 @@ const FAMILY_CODE_BY_LATIN = {
   Nycteribiidae: "NYCT",
   Streblidae: "STRE",
   Phoridae: "PHO",
+  Sepsidae: "SEP",
   Ulidiidae: "ULI",
   Pallopteridae: "PAL",
 };
@@ -105,7 +109,8 @@ const FAMILY_CODE_BY_CN = {
   蛛蝇科: "NYCT",
   蝠蝇科: "STRE",
   蚤蝇科: "PHO",
-  鼓翅蝇科: "ULI",
+  鼓翅蝇科: "SEP",
+  斑蝇科: "ULI",
 };
 
 const VIEW_META = {
@@ -186,6 +191,17 @@ let saveChain = Promise.resolve();
 let toastTimer = null;
 let auditBaseline = { original: new Map(), record: new Map() };
 let pendingAuditMessage = "";
+let taxonomyCatalog = null;
+let taxonomyLoadPromise = null;
+const taxonomyIndex = {
+  familiesByGroup: new Map(),
+  familyByLatin: new Map(),
+  familyByChinese: new Map(),
+  generaByFamily: new Map(),
+  speciesByGenus: new Map(),
+  speciesByLatin: new Map(),
+  speciesByChinese: new Map(),
+};
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -216,6 +232,7 @@ async function init() {
     renderIcons();
     document.documentElement.dataset.appReady = "true";
     setConnection("connected", "正在同步云端数据");
+    scheduleTaxonomyCatalogLoad();
     loadSupabaseState().finally(() => {
       renderAll();
       renderIcons();
@@ -227,6 +244,7 @@ async function init() {
   renderAll();
   renderIcons();
   document.documentElement.dataset.appReady = "true";
+  scheduleTaxonomyCatalogLoad();
 }
 
 async function initializeBackend() {
@@ -502,18 +520,11 @@ function bindEvents() {
 
   $("#recordForm").addEventListener("submit", handleRecordSubmit);
   $("#originalForm").addEventListener("submit", handleOriginalSubmit);
-  $("#group").addEventListener("change", () => {
-    populateFamilySelect($("#group").value, "");
-    $("#familyLatin").value = "";
-    updateTaxonomyPreview();
-  });
-  $("#family").addEventListener("change", () => {
-    const latin = FAMILY_INDEX.get($("#family").value);
-    if (latin) {
-      $("#familyLatin").value = latin;
-    }
-    updateTaxonomyPreview();
-  });
+  $("#group").addEventListener("change", handleTaxonomyGroupChange);
+  $("#family").addEventListener("change", handleTaxonomyFamilyChange);
+  $("#genus").addEventListener("change", handleGenusSelection);
+  $("#genusChinese").addEventListener("change", handleGenusChineseSelection);
+  $("#species").addEventListener("change", handleSpeciesSelection);
   [
     "#genus",
     "#subgenus",
@@ -584,46 +595,442 @@ function buildStaticFamilyControls() {
   populateFamilySelect("CAL", "");
 }
 
+const STATIC_GROUP_FAMILIES = {
+  CAL: FAMILY_GROUPS.flatMap((group) => group.families),
+  PHO: [["蚤蝇科", "Phoridae"]],
+  ULI: [["鼓翅蝇科", "Sepsidae"]],
+};
+
+function updateTaxonomyCatalogStatus() {
+  const status = $("#taxonomyCatalogStatus");
+  if (!status) return;
+  if (taxonomyCatalog) {
+    const { species, genera, families } = taxonomyCatalog.counts;
+    status.textContent = `最新物种名录：${species.toLocaleString("zh-CN")} 种 · ${genera} 属 · ${families} 科`;
+    return;
+  }
+  status.textContent = taxonomyLoadPromise
+    ? "正在载入最新物种名录…"
+    : "最新物种名录尚未载入";
+}
+
+function indexTaxonomyCatalog(catalog) {
+  taxonomyIndex.familiesByGroup = new Map();
+  taxonomyIndex.familyByLatin = new Map();
+  taxonomyIndex.familyByChinese = new Map();
+  taxonomyIndex.generaByFamily = new Map();
+  taxonomyIndex.speciesByGenus = new Map();
+  taxonomyIndex.speciesByLatin = new Map();
+  taxonomyIndex.speciesByChinese = new Map();
+
+  Object.entries(catalog.groups || {}).forEach(([group, groupData]) => {
+    const families = (groupData.families || []).map((family) => {
+      const familyEntry = {
+        ...family,
+        group,
+        groupName: groupData.name,
+      };
+      taxonomyIndex.familyByLatin.set(family.latin, familyEntry);
+      taxonomyIndex.familyByChinese.set(family.chinese, familyEntry);
+      const familyKey = `${group}:${family.latin}`;
+      const genera = (family.genera || []).map((genus) => {
+        const genusEntry = {
+          latin: genus.latin,
+          chinese: genus.chinese,
+          familyLatin: family.latin,
+          familyChinese: family.chinese,
+          familyCode: family.code,
+          group,
+        };
+        const genusKey = `${familyKey}:${genus.latin}`;
+        const species = (genus.species || []).map((item) => {
+          const entry = {
+            latin: item.latin,
+            epithet: item.epithet,
+            chinese: item.chinese || "",
+            genusLatin: genus.latin,
+            genusChinese: genus.chinese,
+            familyLatin: family.latin,
+            familyChinese: family.chinese,
+            familyCode: family.code,
+            group,
+            groupName: groupData.name,
+          };
+          const latinKey = entry.latin.toLowerCase();
+          taxonomyIndex.speciesByLatin.set(latinKey, [
+            ...(taxonomyIndex.speciesByLatin.get(latinKey) || []),
+            entry,
+          ]);
+          if (entry.chinese) {
+            taxonomyIndex.speciesByChinese.set(entry.chinese, [
+              ...(taxonomyIndex.speciesByChinese.get(entry.chinese) || []),
+              entry,
+            ]);
+          }
+          return entry;
+        });
+        taxonomyIndex.speciesByGenus.set(genusKey, species);
+        return { ...genusEntry, species };
+      });
+      taxonomyIndex.generaByFamily.set(familyKey, genera);
+      return { ...familyEntry, genera };
+    });
+    taxonomyIndex.familiesByGroup.set(group, families);
+  });
+  taxonomyCatalog = catalog;
+}
+
+async function ensureTaxonomyCatalog() {
+  if (taxonomyCatalog) return taxonomyCatalog;
+  if (taxonomyLoadPromise) return taxonomyLoadPromise;
+  updateTaxonomyCatalogStatus();
+  taxonomyLoadPromise = fetch("./taxonomy-catalog.json", { cache: "force-cache" })
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      return response.json();
+    })
+    .then((catalog) => {
+      indexTaxonomyCatalog(catalog);
+      updateTaxonomyCatalogStatus();
+      syncTaxonomyCatalogToForm();
+      return catalog;
+    })
+    .catch((error) => {
+      taxonomyLoadPromise = null;
+      const status = $("#taxonomyCatalogStatus");
+      if (status) {
+        status.textContent = "物种名录加载失败，仍可手动填写分类";
+      }
+      console.warn("读取物种名录失败", error);
+      throw error;
+    });
+  return taxonomyLoadPromise;
+}
+
+function scheduleTaxonomyCatalogLoad() {
+  setTimeout(() => {
+    ensureTaxonomyCatalog().catch(() => {});
+  }, 50);
+}
+
+function getGroupFamilyEntries(group) {
+  if (taxonomyCatalog) {
+    return taxonomyIndex.familiesByGroup.get(group) || [];
+  }
+  return (STATIC_GROUP_FAMILIES[group] || []).map(([chinese, latin]) => ({
+    chinese,
+    latin,
+    group,
+  }));
+}
+
+function findFamilyEntry(group, familyChinese) {
+  if (taxonomyCatalog) {
+    return (
+      taxonomyIndex.familyByChinese.get(familyChinese) ||
+      taxonomyIndex.familyByLatin.get(familyChinese) ||
+      null
+    );
+  }
+  const found = (STATIC_GROUP_FAMILIES[group] || []).find(
+    ([name, latin]) => name === familyChinese || latin === familyChinese,
+  );
+  return found ? { chinese: found[0], latin: found[1], group } : null;
+}
+
+function findGenusEntry(group, familyChinese, value) {
+  const family = findFamilyEntry(group, familyChinese);
+  if (!family) return null;
+  const genera = taxonomyCatalog
+    ? taxonomyIndex.generaByFamily.get(`${group}:${family.latin}`) || []
+    : [];
+  const query = String(value || "").trim();
+  if (!query) return null;
+  const lower = query.toLowerCase();
+  return (
+    genera.find(
+      (genus) =>
+        genus.latin.toLowerCase() === lower ||
+        genus.chinese === query,
+    ) || null
+  );
+}
+
+function findSpeciesEntry(group, familyChinese, genusLatin, value) {
+  if (!taxonomyCatalog) return null;
+  const family = familyChinese
+    ? findFamilyEntry(group, familyChinese)
+    : null;
+  const raw = String(value || "").trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  const currentKey =
+    family && genusLatin
+      ? `${group}:${family.latin}:${genusLatin}`
+      : "";
+
+  const contextFilter = (entry) =>
+    entry.group === group &&
+    (!family || entry.familyLatin === family.latin) &&
+    (!genusLatin || entry.genusLatin === genusLatin);
+
+  const latinMatches = taxonomyIndex.speciesByLatin.get(lower) || [];
+  if (latinMatches.length) {
+    const contextual = latinMatches.filter(contextFilter);
+    return contextual[0] || (latinMatches.length === 1 ? latinMatches[0] : null);
+  }
+
+  const chineseMatches = taxonomyIndex.speciesByChinese.get(raw) || [];
+  if (chineseMatches.length) {
+    const contextual = chineseMatches.filter(contextFilter);
+    return contextual[0] || (chineseMatches.length === 1 ? chineseMatches[0] : null);
+  }
+
+  if (!currentKey) return null;
+  const species = taxonomyIndex.speciesByGenus.get(currentKey) || [];
+  return (
+    species.find((entry) => entry.epithet.toLowerCase() === lower) || null
+  );
+}
+
 function populateFamilySelect(group, selectedValue) {
   const select = $("#family");
   if (!select) return;
   const selected = selectedValue ?? select.value;
+  const families = getGroupFamilyEntries(group);
   const options = ['<option value="">科待定</option>'];
-
-  if (group === "PHO") {
-    options.push('<optgroup label="蚤蝇">');
-    options.push('<option value="蚤蝇科">蚤蝇科 (Phoridae)</option>');
-    options.push("</optgroup>");
-  } else if (group === "ULI") {
-    options.push('<optgroup label="鼓翅蝇">');
-    options.push('<option value="鼓翅蝇科">鼓翅蝇科 (Ulidiidae)</option>');
-    options.push("</optgroup>");
-  } else {
-    FAMILY_GROUPS.forEach((familyGroup) => {
-      options.push(`<optgroup label="${escapeHtml(familyGroup.label)}">`);
-      familyGroup.families.forEach(([name, latin]) => {
-        options.push(
-          `<option value="${escapeHtml(name)}">${escapeHtml(name)} (${escapeHtml(latin)})</option>`,
-        );
-      });
-      options.push("</optgroup>");
-    });
-  }
+  families.forEach((family) => {
+    options.push(
+      `<option value="${escapeHtml(family.chinese)}">${escapeHtml(family.chinese)} (${escapeHtml(family.latin)})</option>`,
+    );
+  });
 
   if (
     selected &&
-    !Array.from(select.options).some((option) => option.value === selected)
+    !families.some(
+      (family) =>
+        family.chinese === selected || family.latin === selected,
+    )
   ) {
+    const fallbackLatin = FAMILY_INDEX.get(selected) || "";
     options.push(
-      `<option value="${escapeHtml(selected)}">${escapeHtml(selected)}</option>`,
+      `<option value="${escapeHtml(selected)}">${escapeHtml(selected)}${fallbackLatin ? ` (${escapeHtml(fallbackLatin)})` : ""}</option>`,
     );
   }
 
   select.innerHTML = options.join("");
-  select.value = selected || "";
-  if (select.value !== (selected || "")) {
+  const matched = families.find(
+    (family) => family.chinese === selected || family.latin === selected,
+  );
+  select.value = matched?.chinese || selected || "";
+  if (select.value !== (matched?.chinese || selected || "")) {
     select.value = "";
   }
+  const family = findFamilyEntry(group, select.value);
+  if (family) $("#familyLatin").value = family.latin;
+  populateGenusOptions(select.value, $("#genus").value.trim());
+  populateSpeciesOptions();
+}
+
+function populateGenusOptions(familyChinese, selectedLatin = "") {
+  const latinList = $("#taxonomyGenusOptions");
+  const chineseList = $("#taxonomyGenusChineseOptions");
+  if (!latinList || !chineseList) return;
+  const group = $("#group").value;
+  const family = findFamilyEntry(group, familyChinese);
+  const genera =
+    taxonomyCatalog && family
+      ? taxonomyIndex.generaByFamily.get(`${group}:${family.latin}`) || []
+      : [];
+  latinList.innerHTML = genera
+    .map(
+      (genus) =>
+        `<option value="${escapeHtml(genus.latin)}">${escapeHtml(genus.chinese)} · ${escapeHtml(genus.latin)}</option>`,
+    )
+    .join("");
+  chineseList.innerHTML = genera
+    .map(
+      (genus) =>
+        `<option value="${escapeHtml(genus.chinese)}">${escapeHtml(genus.latin)} · ${escapeHtml(genus.chinese)}</option>`,
+    )
+    .join("");
+  if (selectedLatin) {
+    const selected = genera.find(
+      (genus) =>
+        genus.latin.toLowerCase() === selectedLatin.toLowerCase() ||
+        genus.chinese === selectedLatin,
+    );
+    if (selected && !$("#genus").value) {
+      $("#genus").value = selected.latin;
+    }
+  }
+}
+
+function familySpeciesEntries(group, familyEntry, genusLatin = "") {
+  if (!taxonomyCatalog || !familyEntry) return [];
+  const familyKey = `${group}:${familyEntry.latin}`;
+  if (genusLatin) {
+    return taxonomyIndex.speciesByGenus.get(`${familyKey}:${genusLatin}`) || [];
+  }
+  const genera = taxonomyIndex.generaByFamily.get(familyKey) || [];
+  return genera.flatMap((genus) => genus.species || []);
+}
+
+function populateSpeciesOptions() {
+  const datalist = $("#taxonomySpeciesOptions");
+  if (!datalist) return;
+  const group = $("#group").value;
+  const familyChinese = $("#family").value;
+  const genusLatin = $("#genus").value.trim();
+  const family = findFamilyEntry(group, familyChinese);
+  let entries = [];
+  if (family && taxonomyCatalog) {
+    const familyKey = `${group}:${family.latin}`;
+    const genera = taxonomyIndex.generaByFamily.get(familyKey) || [];
+    const genus = genera.find(
+      (item) =>
+        item.latin.toLowerCase() === genusLatin.toLowerCase() ||
+        item.chinese === genusLatin,
+    );
+    entries = genus
+      ? taxonomyIndex.speciesByGenus.get(`${familyKey}:${genus.latin}`) || []
+      : familySpeciesEntries(group, family);
+  }
+  datalist.innerHTML = entries
+    .map((entry) => {
+      const chineseLabel = entry.chinese || "中文名未收录";
+      const options = [
+        `<option value="${escapeHtml(entry.latin)}">${escapeHtml(chineseLabel)} · ${escapeHtml(entry.latin)}</option>`,
+      ];
+      if (
+        entry.chinese &&
+        (taxonomyIndex.speciesByChinese.get(entry.chinese) || []).length === 1
+      ) {
+        options.push(
+          `<option value="${escapeHtml(entry.chinese)}">${escapeHtml(entry.latin)} · ${escapeHtml(entry.chinese)}</option>`,
+        );
+      }
+      return options.join("");
+    })
+    .join("");
+}
+
+function handleTaxonomyGroupChange() {
+  const group = $("#group").value;
+  populateFamilySelect(group, "");
+  $("#familyLatin").value = "";
+  $("#genus").value = "";
+  $("#genusChinese").value = "";
+  $("#species").value = "";
+  populateGenusOptions("", "");
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
+}
+
+function handleTaxonomyFamilyChange() {
+  const group = $("#group").value;
+  const family = findFamilyEntry(group, $("#family").value);
+  $("#familyLatin").value = family?.latin || "";
+  const genusValue = $("#genus").value.trim();
+  const genus = findGenusEntry(group, $("#family").value, genusValue);
+  if (genusValue && taxonomyCatalog && !genus) {
+    $("#genus").value = "";
+    $("#genusChinese").value = "";
+    $("#species").value = "";
+  } else if (genus) {
+    $("#genus").value = genus.latin;
+    $("#genusChinese").value = genus.chinese;
+  }
+  populateGenusOptions($("#family").value, $("#genus").value.trim());
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
+}
+
+function applyTaxonomyEntry(entry) {
+  if (!entry) return false;
+  $("#group").value = entry.group;
+  populateFamilySelect(entry.group, entry.familyChinese);
+  $("#familyLatin").value = entry.familyLatin;
+  $("#genus").value = entry.genusLatin;
+  $("#genusChinese").value = entry.genusChinese;
+  $("#species").value = entry.epithet;
+  populateGenusOptions(entry.familyChinese, entry.genusLatin);
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
+  return true;
+}
+
+function handleGenusSelection() {
+  const group = $("#group").value;
+  const genus = findGenusEntry(
+    group,
+    $("#family").value,
+    $("#genus").value,
+  );
+  if (!genus) {
+    populateSpeciesOptions();
+    updateTaxonomyPreview();
+    return;
+  }
+  $("#genus").value = genus.latin;
+  $("#genusChinese").value = genus.chinese;
+  populateGenusOptions($("#family").value, genus.latin);
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
+}
+
+function handleGenusChineseSelection() {
+  const group = $("#group").value;
+  const genus = findGenusEntry(
+    group,
+    $("#family").value,
+    $("#genusChinese").value,
+  );
+  if (!genus) {
+    updateTaxonomyPreview();
+    return;
+  }
+  $("#genus").value = genus.latin;
+  $("#genusChinese").value = genus.chinese;
+  populateGenusOptions($("#family").value, genus.latin);
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
+}
+
+function handleSpeciesSelection() {
+  const group = $("#group").value;
+  const family = $("#family").value;
+  const genus = $("#genus").value.trim();
+  const entry = findSpeciesEntry(
+    group,
+    family,
+    genus,
+    $("#species").value,
+  );
+  if (!entry) {
+    populateSpeciesOptions();
+    updateTaxonomyPreview();
+    return;
+  }
+  applyTaxonomyEntry(entry);
+}
+
+function syncTaxonomyCatalogToForm() {
+  updateTaxonomyCatalogStatus();
+  if (!taxonomyCatalog || !$("#recordDialog")?.open) return;
+  const group = $("#group").value || "CAL";
+  const family = $("#family").value;
+  const genusLatin = $("#genus").value.trim();
+  populateFamilySelect(group, family);
+  if (family) {
+    const familyEntry = findFamilyEntry(group, family);
+    if (familyEntry) $("#familyLatin").value = familyEntry.latin;
+  }
+  populateGenusOptions($("#family").value, genusLatin);
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
 }
 
 async function loadState() {
@@ -2477,6 +2884,10 @@ function openRecordDialog(record = null, options = {}) {
     $("#notes").value = `父瓶：${sourceRecord.bottleNo}`;
   }
   updateTaxonomyPreview();
+  updateTaxonomyCatalogStatus();
+  ensureTaxonomyCatalog()
+    .then(syncTaxonomyCatalogToForm)
+    .catch(() => {});
   $("#recordDialog").showModal();
   renderIcons();
 
