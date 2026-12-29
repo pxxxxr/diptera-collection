@@ -1,4 +1,4 @@
-const CACHE_NAME = "diptera-shell-v7";
+const CACHE_NAME = "diptera-shell-v8";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -8,7 +8,9 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      const oldKeys = keys.filter((key) => key !== CACHE_NAME);
+      const oldKeys = keys.filter(
+        (key) => key.startsWith("diptera-shell-") && key !== CACHE_NAME,
+      );
       await Promise.all(
         oldKeys.map((key) => caches.delete(key)),
       );
