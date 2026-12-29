@@ -2691,19 +2691,20 @@ input[type="checkbox"] {
     height: 8mm;
     padding: 0.45mm;
     border: 0.15mm solid #000000;
-    font-size: 3.5pt;
+    font-family: "Times New Roman", "SimSun", serif;
+    font-size: 4.1pt;
+    line-height: 1.03;
   }
 
   .print-root .a4-label .collection-line,
-  .print-root .a4-label .location-line {
-    font-size: calc(3.5pt * var(--label-font-scale, 1));
+  .print-root .a4-label .location-line,
+  .print-root .a4-label .location-code {
+    font-size: calc(4pt * var(--label-font-scale, 1));
+    line-height: 1.03;
   }
 
   .print-root .a4-label .collection-line-strong {
     font-size: calc(5pt * var(--label-font-scale, 1));
-  }
-
-  .print-root .a4-label .location-code {
-    font-size: calc(3.9pt * var(--label-font-scale, 1));
+    line-height: 1.03;
   }
 }
