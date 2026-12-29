@@ -70,9 +70,16 @@ const inlineScripts = [
   `    <script>\n${safeScript(lucide)}\n    </script>`,
   `    <script>\n${safeScript(app)}\n    </script>`,
   `    <script>
-      if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
-      }
+      (() => {
+        if (!("serviceWorker" in navigator)) return;
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (hadController) location.reload();
+        });
+        navigator.serviceWorker
+          .register("./sw.js", { updateViaCache: "none" })
+          .catch(() => {});
+      })();
     </script>`,
 ].join("\n");
 html =

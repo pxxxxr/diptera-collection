@@ -1,26 +1,27 @@
-const CACHE_NAME = "diptera-shell-v6";
+const CACHE_NAME = "diptera-shell-v7";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(["./", "./favicon.svg"]))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key !== CACHE_NAME)
-            .map((key) => caches.delete(key)),
-        ),
-      )
-      .then(() => self.clients.claim()),
+    (async () => {
+      const keys = await caches.keys();
+      const oldKeys = keys.filter((key) => key !== CACHE_NAME);
+      await Promise.all(
+        oldKeys.map((key) => caches.delete(key)),
+      );
+      await self.clients.claim();
+      if (!oldKeys.length) return;
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      windows.forEach((client) => {
+        client.navigate(client.url).catch(() => {});
+      });
+    })(),
   );
 });
 
