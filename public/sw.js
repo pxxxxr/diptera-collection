@@ -1,4 +1,4 @@
-const CACHE_NAME = "diptera-shell-v8";
+const CACHE_NAME = "diptera-shell-v9";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

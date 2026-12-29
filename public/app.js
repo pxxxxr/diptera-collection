@@ -198,6 +198,7 @@ const taxonomyIndex = {
   familyByLatin: new Map(),
   familyByChinese: new Map(),
   generaByFamily: new Map(),
+  generaByGroup: new Map(),
   speciesByGenus: new Map(),
   speciesByLatin: new Map(),
   speciesByChinese: new Map(),
@@ -522,7 +523,9 @@ function bindEvents() {
   $("#originalForm").addEventListener("submit", handleOriginalSubmit);
   $("#group").addEventListener("change", handleTaxonomyGroupChange);
   $("#family").addEventListener("change", handleTaxonomyFamilyChange);
+  $("#genus").addEventListener("input", handleGenusSelection);
   $("#genus").addEventListener("change", handleGenusSelection);
+  $("#genusChinese").addEventListener("input", handleGenusChineseSelection);
   $("#genusChinese").addEventListener("change", handleGenusChineseSelection);
   $("#species").addEventListener("change", handleSpeciesSelection);
   [
@@ -619,6 +622,7 @@ function indexTaxonomyCatalog(catalog) {
   taxonomyIndex.familyByLatin = new Map();
   taxonomyIndex.familyByChinese = new Map();
   taxonomyIndex.generaByFamily = new Map();
+  taxonomyIndex.generaByGroup = new Map();
   taxonomyIndex.speciesByGenus = new Map();
   taxonomyIndex.speciesByLatin = new Map();
   taxonomyIndex.speciesByChinese = new Map();
@@ -673,6 +677,10 @@ function indexTaxonomyCatalog(catalog) {
         return { ...genusEntry, species };
       });
       taxonomyIndex.generaByFamily.set(familyKey, genera);
+      taxonomyIndex.generaByGroup.set(group, [
+        ...(taxonomyIndex.generaByGroup.get(group) || []),
+        ...genera,
+      ]);
       return { ...familyEntry, genera };
     });
     taxonomyIndex.familiesByGroup.set(group, families);
@@ -749,13 +757,27 @@ function findGenusEntry(group, familyChinese, value) {
   const query = String(value || "").trim();
   if (!query) return null;
   const lower = query.toLowerCase();
-  return (
-    genera.find(
-      (genus) =>
-        genus.latin.toLowerCase() === lower ||
-        genus.chinese === query,
-    ) || null
+  const matches = genera.filter(
+    (genus) =>
+      genus.latin.toLowerCase() === lower ||
+      genus.chinese === query,
   );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function findGenusEntryAcrossGroup(group, preferredFamily, value) {
+  if (!taxonomyCatalog) return null;
+  const direct = findGenusEntry(group, preferredFamily, value);
+  if (direct) return direct;
+  const query = String(value || "").trim();
+  if (!query) return null;
+  const lower = query.toLowerCase();
+  const matches = (taxonomyIndex.generaByGroup.get(group) || []).filter(
+    (genus) =>
+      genus.latin.toLowerCase() === lower ||
+      genus.chinese === query,
+  );
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function findSpeciesEntry(group, familyChinese, genusLatin, value) {
@@ -840,20 +862,31 @@ function populateGenusOptions(familyChinese, selectedLatin = "") {
   if (!latinList || !chineseList) return;
   const group = $("#group").value;
   const family = findFamilyEntry(group, familyChinese);
+  const hasFamily = Boolean(familyChinese && family);
   const genera =
-    taxonomyCatalog && family
-      ? taxonomyIndex.generaByFamily.get(`${group}:${family.latin}`) || []
+    taxonomyCatalog
+      ? hasFamily
+        ? taxonomyIndex.generaByFamily.get(`${group}:${family.latin}`) || []
+        : taxonomyIndex.generaByGroup.get(group) || []
       : [];
+  const latinLabel = (genus) =>
+    hasFamily
+      ? `${genus.chinese} · ${genus.latin}`
+      : `${genus.latin} · ${genus.familyChinese} · ${genus.chinese}`;
+  const chineseLabel = (genus) =>
+    hasFamily
+      ? `${genus.latin} · ${genus.chinese}`
+      : `${genus.latin} · ${genus.familyChinese} · ${genus.chinese}`;
   latinList.innerHTML = genera
     .map(
       (genus) =>
-        `<option value="${escapeHtml(genus.latin)}">${escapeHtml(genus.chinese)} · ${escapeHtml(genus.latin)}</option>`,
+        `<option value="${escapeHtml(genus.latin)}">${escapeHtml(latinLabel(genus))}</option>`,
     )
     .join("");
   chineseList.innerHTML = genera
     .map(
       (genus) =>
-        `<option value="${escapeHtml(genus.chinese)}">${escapeHtml(genus.latin)} · ${escapeHtml(genus.chinese)}</option>`,
+        `<option value="${escapeHtml(genus.chinese)}">${escapeHtml(chineseLabel(genus))}</option>`,
     )
     .join("");
   if (selectedLatin) {
@@ -962,9 +995,24 @@ function applyTaxonomyEntry(entry) {
   return true;
 }
 
+function applyResolvedGenus(group, genus) {
+  if (group !== $("#group").value) {
+    $("#group").value = genus.group;
+  }
+  if ($("#family").value !== genus.familyChinese) {
+    populateFamilySelect(genus.group, genus.familyChinese);
+  }
+  $("#familyLatin").value = genus.familyLatin;
+  $("#genus").value = genus.latin;
+  $("#genusChinese").value = genus.chinese;
+  populateGenusOptions(genus.familyChinese, genus.latin);
+  populateSpeciesOptions();
+  updateTaxonomyPreview();
+}
+
 function handleGenusSelection() {
   const group = $("#group").value;
-  const genus = findGenusEntry(
+  const genus = findGenusEntryAcrossGroup(
     group,
     $("#family").value,
     $("#genus").value,
@@ -974,16 +1022,12 @@ function handleGenusSelection() {
     updateTaxonomyPreview();
     return;
   }
-  $("#genus").value = genus.latin;
-  $("#genusChinese").value = genus.chinese;
-  populateGenusOptions($("#family").value, genus.latin);
-  populateSpeciesOptions();
-  updateTaxonomyPreview();
+  applyResolvedGenus(group, genus);
 }
 
 function handleGenusChineseSelection() {
   const group = $("#group").value;
-  const genus = findGenusEntry(
+  const genus = findGenusEntryAcrossGroup(
     group,
     $("#family").value,
     $("#genusChinese").value,
@@ -992,11 +1036,7 @@ function handleGenusChineseSelection() {
     updateTaxonomyPreview();
     return;
   }
-  $("#genus").value = genus.latin;
-  $("#genusChinese").value = genus.chinese;
-  populateGenusOptions($("#family").value, genus.latin);
-  populateSpeciesOptions();
-  updateTaxonomyPreview();
+  applyResolvedGenus(group, genus);
 }
 
 function handleSpeciesSelection() {
@@ -1023,14 +1063,21 @@ function syncTaxonomyCatalogToForm() {
   const group = $("#group").value || "CAL";
   const family = $("#family").value;
   const genusLatin = $("#genus").value.trim();
+  const genusChinese = $("#genusChinese").value.trim();
   populateFamilySelect(group, family);
   if (family) {
     const familyEntry = findFamilyEntry(group, family);
     if (familyEntry) $("#familyLatin").value = familyEntry.latin;
   }
   populateGenusOptions($("#family").value, genusLatin);
-  populateSpeciesOptions();
-  updateTaxonomyPreview();
+  if (genusLatin) {
+    handleGenusSelection();
+  } else if (genusChinese) {
+    handleGenusChineseSelection();
+  } else {
+    populateSpeciesOptions();
+    updateTaxonomyPreview();
+  }
 }
 
 async function loadState() {
