@@ -1585,9 +1585,9 @@ input[type="checkbox"] {
 
 .location-code {
   overflow: hidden;
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-family: inherit;
   font-size: 8.2pt;
-  font-weight: 600;
+  font-weight: 400;
   white-space: nowrap;
   transform-origin: left center;
 }
@@ -1751,20 +1751,34 @@ input[type="checkbox"] {
 }
 
 .a4-label.collection-label,
-.a4-label.lineage-label {
+.a4-label.lineage-label,
+.a4-label.location-label {
   display: flex;
   justify-content: space-between;
   flex-direction: column;
 }
 
 .a4-label .collection-line,
-.a4-label .location-line,
-.a4-label .location-code {
+.a4-label .location-line {
+  overflow: visible;
   font-size: calc(4pt * var(--label-font-scale, 1));
+  line-height: 1.06;
 }
 
 .a4-label .collection-line-strong {
   font-size: calc(5pt * var(--label-font-scale, 1));
+  line-height: 1.06;
+}
+
+.a4-label .location-code {
+  overflow: visible;
+  font-size: calc(5pt * var(--label-font-scale, 1));
+  font-weight: 400;
+  line-height: 1.05;
+}
+
+.a4-label.location-label .location-line {
+  line-height: 1.2;
 }
 
 .a4-empty {
@@ -2697,14 +2711,25 @@ input[type="checkbox"] {
   }
 
   .print-root .a4-label .collection-line,
-  .print-root .a4-label .location-line,
-  .print-root .a4-label .location-code {
+  .print-root .a4-label .location-line {
+    overflow: visible;
     font-size: calc(4pt * var(--label-font-scale, 1));
-    line-height: 1.03;
+    line-height: 1.06;
   }
 
   .print-root .a4-label .collection-line-strong {
     font-size: calc(5pt * var(--label-font-scale, 1));
-    line-height: 1.03;
+    line-height: 1.06;
+  }
+
+  .print-root .a4-label .location-code {
+    overflow: visible;
+    font-size: calc(5pt * var(--label-font-scale, 1));
+    font-weight: 400;
+    line-height: 1.05;
+  }
+
+  .print-root .a4-label.location-label .location-line {
+    line-height: 1.2;
   }
 }
