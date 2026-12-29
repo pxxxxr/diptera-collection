@@ -2358,6 +2358,327 @@ function clearA4Layout() {
   renderA4Editor();
 }
 
+const A4_PDF_DPI = 400;
+const A4_PAGE_WIDTH_PT = 595.28;
+const A4_PAGE_HEIGHT_PT = 841.89;
+
+function normalizeA4Text(value) {
+  return String(value || "")
+    .replaceAll("\u00a0", " ")
+    .replace(/\r?\n/g, " ");
+}
+
+function getA4LabelLines(item) {
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = item.contentHtml || "";
+  const scale = Math.min(
+    1.6,
+    Math.max(0.55, Number(item.fontScale) || 1),
+  );
+  if (item.type === "location") {
+    const code = wrapper.querySelector(".location-code");
+    const locationLines = Array.from(
+      wrapper.querySelectorAll(".location-line"),
+    );
+    const lines = [];
+    if (code) {
+      lines.push({
+        text: normalizeA4Text(code.textContent),
+        fontPt: 5,
+        lineHeight: 1.05,
+        scale,
+      });
+    }
+    locationLines.forEach((line) => {
+      lines.push({
+        text: normalizeA4Text(line.textContent),
+        fontPt: 4,
+        lineHeight: 1.2,
+        scale,
+      });
+    });
+    return lines;
+  }
+
+  const collectionLines = Array.from(
+    wrapper.querySelectorAll(".collection-line"),
+  );
+  if (collectionLines.length) {
+    return collectionLines.map((line) => ({
+      text: normalizeA4Text(line.textContent),
+      fontPt: line.classList.contains("collection-line-strong") ? 5 : 4,
+      lineHeight: 1.06,
+      scale,
+    }));
+  }
+
+  const fallbackText = normalizeA4Text(wrapper.textContent);
+  return fallbackText
+    ? [{ text: fallbackText, fontPt: 4, lineHeight: 1.06, scale }]
+    : [];
+}
+
+function drawA4Label(ctx, item, x, y, pixelsPerMm) {
+  const width = 25 * pixelsPerMm;
+  const height = 8 * pixelsPerMm;
+  const border = 0.15 * pixelsPerMm;
+  const padding = 0.45 * pixelsPerMm;
+  const content = {
+    x: x + border + padding,
+    y: y + border + padding,
+    width: width - (border + padding) * 2,
+    height: height - (border + padding) * 2,
+  };
+  const lines = getA4LabelLines(item);
+  const pixelsPerPt = A4_PDF_DPI / 72;
+
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(x, y, width, height);
+  ctx.strokeStyle = "#000000";
+  ctx.lineWidth = border;
+  ctx.strokeRect(
+    x + border / 2,
+    y + border / 2,
+    width - border,
+    height - border,
+  );
+  ctx.beginPath();
+  ctx.rect(
+    x + border,
+    y + border,
+    width - border * 2,
+    height - border * 2,
+  );
+  ctx.clip();
+
+  if (!lines.length) {
+    ctx.restore();
+    return;
+  }
+
+  const naturalHeight = lines.reduce(
+    (total, line) =>
+      total +
+      line.fontPt * line.scale * pixelsPerPt * line.lineHeight,
+    0,
+  );
+  const fitRatio = Math.min(1, content.height / naturalHeight);
+  const lineBoxes = lines.map(
+    (line) =>
+      line.fontPt *
+      line.scale *
+      pixelsPerPt *
+      line.lineHeight *
+      fitRatio,
+  );
+  const usedHeight = lineBoxes.reduce((total, value) => total + value, 0);
+  const gap =
+    lines.length > 1
+      ? Math.max(0, (content.height - usedHeight) / (lines.length - 1))
+      : 0;
+  const fontFamily = '"Times New Roman", "SimSun", serif';
+  let currentY = content.y;
+
+  lines.forEach((line, index) => {
+    const fontSize = line.fontPt * line.scale * pixelsPerPt;
+    const lineBoxHeight = lineBoxes[index];
+    ctx.fillStyle = "#000000";
+    ctx.font = `400 ${fontSize}px ${fontFamily}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    const metrics = ctx.measureText(line.text);
+    const ascent =
+      metrics.fontBoundingBoxAscent > 0
+        ? metrics.fontBoundingBoxAscent
+        : fontSize * 0.82;
+    const descent =
+      metrics.fontBoundingBoxDescent > 0
+        ? metrics.fontBoundingBoxDescent
+        : fontSize * 0.18;
+    const baseline =
+      currentY +
+      (lineBoxHeight - ascent - descent) / 2 +
+      ascent;
+    ctx.fillText(line.text, content.x, baseline);
+    currentY += lineBoxHeight + gap;
+  });
+  ctx.restore();
+}
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error("无法生成 PDF 页面图像"));
+        }
+      },
+      type,
+      quality,
+    );
+  });
+}
+
+function packMonochromePage(ctx, width, height) {
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const rowBytes = Math.ceil(width / 8);
+  const packed = new Uint8Array(rowBytes * height);
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * rowBytes;
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      const luminance =
+        (pixels[offset] * 299 +
+          pixels[offset + 1] * 587 +
+          pixels[offset + 2] * 114) /
+        1000;
+      if (luminance >= 150) {
+        packed[rowOffset + (x >> 3)] |= 128 >> (x & 7);
+      }
+    }
+  }
+  return packed;
+}
+
+async function compressDeflate(bytes) {
+  const stream = new Blob([bytes])
+    .stream()
+    .pipeThrough(new CompressionStream("deflate"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function renderA4PageImage(items, columns) {
+  const pixelsPerMm = A4_PDF_DPI / 25.4;
+  const width = Math.round(210 * pixelsPerMm);
+  const height = Math.round(297 * pixelsPerMm);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) throw new Error("浏览器无法创建 PDF 画布");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+
+  items.forEach((item, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const x = (9 + column * 26) * pixelsPerMm;
+    const y = (9 + row * 9) * pixelsPerMm;
+    drawA4Label(ctx, item, x, y, pixelsPerMm);
+  });
+
+  let image;
+  if (typeof CompressionStream === "function") {
+    const packed = packMonochromePage(ctx, width, height);
+    image = {
+      width,
+      height,
+      data: await compressDeflate(packed),
+      filter: "FlateDecode",
+      colorSpace: "DeviceGray",
+      bitsPerComponent: 1,
+    };
+  } else {
+    const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.95);
+    image = {
+      width,
+      height,
+      data: new Uint8Array(await jpegBlob.arrayBuffer()),
+      filter: "DCTDecode",
+      colorSpace: "DeviceRGB",
+      bitsPerComponent: 8,
+    };
+  }
+  canvas.width = 0;
+  canvas.height = 0;
+  return image;
+}
+
+function createImagePdfBlob(pages) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  const offsets = [];
+  let byteLength = 0;
+  const pushBytes = (bytes) => {
+    parts.push(bytes);
+    byteLength += bytes.length;
+  };
+  const pushText = (text) => pushBytes(encoder.encode(text));
+  const beginObject = (id) => {
+    offsets[id] = byteLength;
+    pushText(`${id} 0 obj\n`);
+  };
+  const endObject = () => pushText("endobj\n");
+
+  pushText("%PDF-1.4\n");
+  const pageObjectIds = pages.map((_, index) => `${3 + index * 3} 0 R`);
+  beginObject(1);
+  pushText("<< /Type /Catalog /Pages 2 0 R >>\n");
+  endObject();
+  beginObject(2);
+  pushText(
+    `<< /Type /Pages /Kids [${pageObjectIds.join(" ")}] /Count ${pages.length} >>\n`,
+  );
+  endObject();
+
+  pages.forEach((page, index) => {
+    const pageId = 3 + index * 3;
+    const imageId = pageId + 1;
+    const contentId = pageId + 2;
+    beginObject(pageId);
+    pushText(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_PAGE_WIDTH_PT} ${A4_PAGE_HEIGHT_PT}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\n`,
+    );
+    endObject();
+
+    beginObject(imageId);
+    pushText(
+      `<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /${page.colorSpace} /BitsPerComponent ${page.bitsPerComponent} /Filter /${page.filter} /Length ${page.data.length} >>\nstream\n`,
+    );
+    pushBytes(page.data);
+    pushText("\nendstream\n");
+    endObject();
+
+    const content = `q\n${A4_PAGE_WIDTH_PT} 0 0 ${A4_PAGE_HEIGHT_PT} 0 0 cm\n/Im0 Do\nQ\n`;
+    const contentBytes = encoder.encode(content);
+    beginObject(contentId);
+    pushText(`<< /Length ${contentBytes.length} >>\nstream\n`);
+    pushBytes(contentBytes);
+    pushText("endstream\n");
+    endObject();
+  });
+
+  const objectCount = 2 + pages.length * 3;
+  const xrefOffset = byteLength;
+  pushText(`xref\n0 ${objectCount + 1}\n`);
+  pushText("0000000000 65535 f \n");
+  for (let id = 1; id <= objectCount; id += 1) {
+    pushText(`${String(offsets[id]).padStart(10, "0")} 00000 n \n`);
+  }
+  pushText(
+    `trailer\n<< /Size ${objectCount + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+  );
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+async function buildA4PdfBlob() {
+  const columns = Math.min(7, Math.max(4, Number(a4Columns) || 7));
+  const capacity = columns * 31;
+  const chunks = [];
+  for (let index = 0; index < a4Items.length; index += capacity) {
+    chunks.push(a4Items.slice(index, index + capacity));
+  }
+  const pages = [];
+  for (const chunk of chunks) {
+    pages.push(await renderA4PageImage(chunk, columns));
+  }
+  return createImagePdfBlob(pages);
+}
+
 function renderA4Editor() {
   const pages = $("#a4Pages");
   if (!pages) return;
@@ -2472,20 +2793,40 @@ function handleA4ItemAction(event) {
   renderA4Editor();
 }
 
-function exportA4Pdf() {
+async function exportA4Pdf() {
   if (!a4Items.length) {
     showToast("请先加入需要打印的标签");
     return;
   }
-  renderA4Editor();
-  const clone = $("#a4Pages").cloneNode(true);
-  clone.querySelectorAll("[contenteditable]").forEach((label) => {
-    label.removeAttribute("contenteditable");
-    label.classList.remove("active");
-  });
-  $("#printRoot").innerHTML = clone.outerHTML;
-  $("#printRoot").setAttribute("aria-hidden", "false");
-  window.print();
+  const button = $("#exportA4PdfButton");
+  const buttonText = button?.querySelector("span");
+  if (button?.disabled) return;
+  const originalText = buttonText?.textContent || "导出 PDF";
+  if (button) button.disabled = true;
+  if (buttonText) buttonText.textContent = "正在生成…";
+  try {
+    showToast("正在生成 A4 PDF…");
+    if (document.fonts?.ready) await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    const pdfBlob = await buildA4PdfBlob();
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, "0");
+    const stamp =
+      `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+      `-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    downloadBlob(
+      pdfBlob,
+      `双翅目标本标签-${stamp}.pdf`,
+      "application/pdf",
+    );
+    showToast("PDF 已下载");
+  } catch (error) {
+    console.error("导出 A4 PDF 失败", error);
+    showToast("PDF 生成失败，请重试");
+  } finally {
+    if (button) button.disabled = false;
+    if (buttonText) buttonText.textContent = originalText;
+  }
 }
 
 function buildPrintSet(record) {
@@ -4694,7 +5035,7 @@ function downloadBlob(content, filename, type) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 function csvEscape(value) {
