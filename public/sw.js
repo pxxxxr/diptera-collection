@@ -1,4 +1,4 @@
-const CACHE_NAME = "diptera-shell-v4";
+const CACHE_NAME = "diptera-shell-v5";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -36,13 +36,18 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const cache = await caches.open(CACHE_NAME);
         const cached = await cache.match("./");
-        const network = fetch(request)
+        const networkPromise = fetch(request)
           .then(async (response) => {
             if (response.ok) await cache.put("./", response.clone());
             return response;
           })
           .catch(() => null);
-        return cached || network || Response.error();
+        if (!cached) return (await networkPromise) || Response.error();
+        const network = await Promise.race([
+          networkPromise,
+          new Promise((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]);
+        return network || cached;
       })(),
     );
     return;

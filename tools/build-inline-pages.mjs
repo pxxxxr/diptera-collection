@@ -67,13 +67,45 @@ const inlineScripts = [
     </script>`,
   `    <script>
       (() => {
-        const script = document.createElement("script");
-        script.src = "./vendor/lucide.min.js?async=1";
-        script.async = true;
-        script.onload = () => {
-          if (typeof renderIcons === "function") renderIcons();
+        const buildSha =
+          document.querySelector('meta[name="diptera-build-sha"]')?.content || "";
+        const buildRef =
+          buildSha && !buildSha.startsWith("__") ? buildSha : "main";
+        const sources = [
+          "./vendor/lucide.min.js?async=1",
+          "https://cdn.jsdelivr.net/gh/pxxxxr/diptera-collection@" +
+            buildRef +
+            "/public/vendor/lucide.min.js"
+        ];
+        let index = 0;
+        const loadNext = () => {
+          if (index >= sources.length) return;
+          const script = document.createElement("script");
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            script.remove();
+            loadNext();
+          }, 8000);
+          script.src = sources[index++];
+          script.async = true;
+          script.onload = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (typeof renderIcons === "function") renderIcons();
+          };
+          script.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            script.remove();
+            loadNext();
+          };
+          document.head.appendChild(script);
         };
-        document.head.appendChild(script);
+        loadNext();
       })();
     </script>`,
 ].join("\n");
