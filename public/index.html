@@ -677,8 +677,43 @@
                   </button>
                 </div>
               </div>
-              <div class="a4-preview-scroll">
+              <div class="a4-preview-scroll" id="a4PreviewScroll">
                 <div class="a4-pages" id="a4Pages"></div>
+              </div>
+              <div
+                class="a4-horizontal-scroll"
+                id="a4HorizontalScroll"
+                aria-label="A4 排版横向滚动条"
+              >
+                <button
+                  class="a4-horizontal-arrow"
+                  id="a4HorizontalLeft"
+                  type="button"
+                  title="向左移动"
+                  aria-label="向左移动 A4 排版"
+                >
+                  <i data-lucide="chevron-left"></i>
+                </button>
+                <div class="a4-horizontal-track" id="a4HorizontalTrack">
+                  <div
+                    class="a4-horizontal-thumb"
+                    id="a4HorizontalThumb"
+                    role="slider"
+                    aria-label="横向移动 A4 排版"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow="0"
+                  ></div>
+                </div>
+                <button
+                  class="a4-horizontal-arrow"
+                  id="a4HorizontalRight"
+                  type="button"
+                  title="向右移动"
+                  aria-label="向右移动 A4 排版"
+                >
+                  <i data-lucide="chevron-right"></i>
+                </button>
               </div>
             </section>
           </section>

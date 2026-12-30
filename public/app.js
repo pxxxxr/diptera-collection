@@ -188,6 +188,8 @@ let a4Items = [];
 let activeA4ItemId = null;
 let a4Columns = 7;
 let a4Zoom = 1.2;
+let a4HorizontalDragState = null;
+let a4LastWheelZoomAt = 0;
 let saveChain = Promise.resolve();
 let toastTimer = null;
 let auditBaseline = { original: new Map(), record: new Map() };
@@ -534,13 +536,38 @@ function bindEvents() {
     renderA4Editor();
   });
   $("#a4Zoom").addEventListener("input", (event) => {
-    a4Zoom = Number(event.target.value) / 100;
-    $("#a4ZoomValue").textContent = `${Math.round(a4Zoom * 100)}%`;
-    renderA4Editor();
+    setA4Zoom(Number(event.target.value) / 100);
   });
   $("#a4Pages").addEventListener("focusin", handleA4Focus);
   $("#a4Pages").addEventListener("input", handleA4Input);
   $("#a4ItemControls").addEventListener("click", handleA4ItemAction);
+  $("#a4PreviewScroll").addEventListener("wheel", handleA4PreviewWheel, {
+    passive: false,
+  });
+  $("#a4PreviewScroll").addEventListener("scroll", updateA4HorizontalScroll);
+  $("#a4HorizontalThumb").addEventListener(
+    "pointerdown",
+    handleA4HorizontalThumbDown,
+  );
+  $("#a4HorizontalTrack").addEventListener(
+    "pointerdown",
+    handleA4HorizontalTrackDown,
+  );
+  $("#a4HorizontalLeft").addEventListener("click", () => {
+    scrollA4Horizontal(-1);
+  });
+  $("#a4HorizontalRight").addEventListener("click", () => {
+    scrollA4Horizontal(1);
+  });
+  window.addEventListener("pointermove", handleA4HorizontalPointerMove);
+  window.addEventListener("pointerup", handleA4HorizontalPointerUp);
+  window.addEventListener("pointercancel", handleA4HorizontalPointerUp);
+  window.addEventListener("resize", updateA4HorizontalScroll);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(updateA4HorizontalScroll).observe(
+      $("#a4PreviewScroll"),
+    );
+  }
 
   $("#quickExportButton").addEventListener("click", exportJson);
   $("#exportJsonButton").addEventListener("click", exportJson);
@@ -3451,6 +3478,148 @@ function buildA4WordBlob() {
   );
 }
 
+function setA4Zoom(nextZoom, options = {}) {
+  const save = options.save !== false;
+  const clamped = Math.min(
+    1.5,
+    Math.max(0.5, Math.round(Number(nextZoom || 1) * 10) / 10),
+  );
+  a4Zoom = clamped;
+  const slider = $("#a4Zoom");
+  if (slider) slider.value = String(Math.round(a4Zoom * 100));
+  const value = $("#a4ZoomValue");
+  if (value) value.textContent = `${Math.round(a4Zoom * 100)}%`;
+  $$("#a4Pages .a4-sheet").forEach((sheet) => {
+    sheet.style.setProperty("--a4-zoom", String(a4Zoom));
+  });
+  if (save) saveA4Layout();
+  updateA4HorizontalScroll();
+}
+
+function handleA4PreviewWheel(event) {
+  if (!event.deltaY) return;
+  event.preventDefault();
+  const now = performance.now();
+  if (now - a4LastWheelZoomAt < 55) return;
+  a4LastWheelZoomAt = now;
+  setA4Zoom(a4Zoom + (event.deltaY < 0 ? 0.1 : -0.1));
+}
+
+function updateA4HorizontalScroll() {
+  const scroll = $("#a4PreviewScroll");
+  const bar = $("#a4HorizontalScroll");
+  const track = $("#a4HorizontalTrack");
+  const thumb = $("#a4HorizontalThumb");
+  if (!scroll || !bar || !track || !thumb) return;
+
+  const viewportWidth = scroll.clientWidth;
+  const contentWidth = scroll.scrollWidth;
+  const maxScroll = Math.max(0, contentWidth - viewportWidth);
+  const disabled = maxScroll < 2 || contentWidth <= 0;
+  bar.classList.toggle("is-disabled", disabled);
+  bar.setAttribute("aria-disabled", String(disabled));
+
+  const trackWidth = Math.max(0, track.clientWidth);
+  const thumbWidth = disabled
+    ? trackWidth
+    : Math.max(
+        42,
+        Math.min(
+          trackWidth,
+          (trackWidth * viewportWidth) / contentWidth,
+        ),
+      );
+  thumb.style.width = `${thumbWidth}px`;
+  const travel = Math.max(0, trackWidth - thumbWidth);
+  const progress = maxScroll > 0 ? scroll.scrollLeft / maxScroll : 0;
+  thumb.style.transform = `translateX(${Math.max(0, Math.min(1, progress)) * travel}px)`;
+  thumb.style.pointerEvents = disabled ? "none" : "";
+  thumb.setAttribute(
+    "aria-valuenow",
+    String(maxScroll > 0 ? Math.round(progress * 100) : 0),
+  );
+}
+
+function scrollA4Horizontal(direction) {
+  const scroll = $("#a4PreviewScroll");
+  if (!scroll) return;
+  const maxScroll = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
+  if (!maxScroll) return;
+  const amount = Math.max(140, scroll.clientWidth * 0.65);
+  scroll.scrollBy({ left: direction * amount, behavior: "smooth" });
+}
+
+function handleA4HorizontalThumbDown(event) {
+  if (event.button !== 0) return;
+  const scroll = $("#a4PreviewScroll");
+  const track = $("#a4HorizontalTrack");
+  const thumb = $("#a4HorizontalThumb");
+  if (!scroll || !track || !thumb) return;
+  const maxScroll = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
+  if (!maxScroll) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const thumbWidth = thumb.getBoundingClientRect().width;
+  a4HorizontalDragState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startScroll: scroll.scrollLeft,
+    maxScroll,
+    travel: Math.max(1, track.clientWidth - thumbWidth),
+  };
+  thumb.setPointerCapture?.(event.pointerId);
+  document.body.classList.add("a4-horizontal-dragging");
+}
+
+function handleA4HorizontalTrackDown(event) {
+  if (event.button !== 0 || event.target.closest("#a4HorizontalThumb")) {
+    return;
+  }
+  const scroll = $("#a4PreviewScroll");
+  const track = $("#a4HorizontalTrack");
+  if (!scroll || !track) return;
+  const maxScroll = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
+  if (!maxScroll) return;
+  const rect = track.getBoundingClientRect();
+  const ratio = Math.max(
+    0,
+    Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)),
+  );
+  scroll.scrollLeft = maxScroll * ratio;
+  updateA4HorizontalScroll();
+}
+
+function handleA4HorizontalPointerMove(event) {
+  if (
+    !a4HorizontalDragState ||
+    event.pointerId !== a4HorizontalDragState.pointerId
+  ) {
+    return;
+  }
+  const scroll = $("#a4PreviewScroll");
+  if (!scroll) return;
+  const deltaX = event.clientX - a4HorizontalDragState.startX;
+  scroll.scrollLeft =
+    a4HorizontalDragState.startScroll +
+    (deltaX / a4HorizontalDragState.travel) *
+      a4HorizontalDragState.maxScroll;
+  updateA4HorizontalScroll();
+}
+
+function handleA4HorizontalPointerUp(event) {
+  if (
+    !a4HorizontalDragState ||
+    event.pointerId !== a4HorizontalDragState.pointerId
+  ) {
+    return;
+  }
+  const thumb = $("#a4HorizontalThumb");
+  thumb?.releasePointerCapture?.(event.pointerId);
+  a4HorizontalDragState = null;
+  document.body.classList.remove("a4-horizontal-dragging");
+  updateA4HorizontalScroll();
+}
+
 function renderA4Editor() {
   const pages = $("#a4Pages");
   if (!pages) return;
@@ -3466,6 +3635,7 @@ function renderA4Editor() {
         <div>还没有加入打印标签</div>
       </div>
     `;
+    requestAnimationFrame(updateA4HorizontalScroll);
     return;
   }
 
@@ -3505,6 +3675,7 @@ function renderA4Editor() {
       `,
     )
     .join("");
+  requestAnimationFrame(updateA4HorizontalScroll);
 }
 
 function updateA4ItemControls() {

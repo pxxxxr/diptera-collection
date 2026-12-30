@@ -1837,6 +1837,9 @@ input[type="checkbox"] {
   max-height: 78vh;
   padding: 18px;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #8da297 #e7ece8;
+  scrollbar-width: thin;
   background: #dfe4df;
 }
 
@@ -1845,6 +1848,82 @@ input[type="checkbox"] {
   align-items: flex-start;
   flex-direction: column;
   gap: 20px;
+}
+
+.a4-horizontal-scroll {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 18px 9px;
+  background: var(--surface-soft);
+  border-top: 1px solid var(--line);
+}
+
+.a4-horizontal-arrow {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  color: var(--muted-strong);
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+
+.a4-horizontal-arrow:hover {
+  color: var(--primary);
+  border-color: #9db6a9;
+}
+
+.a4-horizontal-arrow svg {
+  width: 14px;
+  height: 14px;
+}
+
+.a4-horizontal-track {
+  position: relative;
+  flex: 1;
+  height: 20px;
+  overflow: hidden;
+  background: #e5eae7;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.a4-horizontal-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  min-width: 42px;
+  background: #789185;
+  border-radius: 999px;
+  cursor: grab;
+  touch-action: none;
+  transition: background 120ms ease;
+}
+
+.a4-horizontal-thumb:hover,
+.a4-horizontal-thumb:active {
+  background: var(--primary);
+}
+
+.a4-horizontal-thumb:active {
+  cursor: grabbing;
+}
+
+.a4-horizontal-scroll.is-disabled {
+  opacity: 0.55;
+}
+
+.a4-horizontal-scroll.is-disabled .a4-horizontal-thumb {
+  cursor: default;
+}
+
+body.a4-horizontal-dragging {
+  user-select: none;
 }
 
 .a4-sheet {
