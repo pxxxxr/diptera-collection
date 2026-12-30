@@ -2678,13 +2678,15 @@ function createVectorPdfBlob(pageContents) {
   };
   const endObject = () => pushText("endobj\n");
 
-  pushText("%PDF-1.4\n");
+  pushText("%PDF-1.7\n");
   pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
   const pageObjectIds = pageContents.map(
     (_, index) => `${8 + index * 2} 0 R`,
   );
   beginObject(1);
-  pushText("<< /Type /Catalog /Pages 2 0 R >>\n");
+  pushText(
+    "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>\n",
+  );
   endObject();
   beginObject(2);
   pushText(
