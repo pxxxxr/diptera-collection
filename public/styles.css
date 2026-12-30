@@ -1542,6 +1542,36 @@ input[type="checkbox"] {
   overflow: auto;
 }
 
+.label-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.label-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.label-preview-item-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ink);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.label-preview-item-caption span {
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+}
+
 .print-set {
   display: grid;
   grid-template-columns: repeat(2, 50mm);

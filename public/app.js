@@ -2118,16 +2118,24 @@ function handleLabelQueueClick(event) {
 }
 
 function renderLabelPreview() {
+  const selectedEntities = getSelectedPrintEntities();
   if (!labelPreviewId || !getLabelEntity(labelPreviewId)) {
     labelPreviewId =
-      getSelectedPrintEntities()[0]?.key ||
+      selectedEntities[0]?.key ||
       getAllLabelEntities()[0]?.key ||
       null;
   }
   const entity = getLabelEntity(labelPreviewId);
   const stage = $("#labelPreviewStage");
   const notice = $("#labelPreviewNotice");
+  const queueButtonLabel = $("#printQueueButton span");
   if (!stage) return;
+  if (queueButtonLabel) {
+    queueButtonLabel.textContent =
+      selectedEntities.length > 1
+        ? `打印队列（${selectedEntities.length} 组）`
+        : "打印队列";
+  }
   if (!entity) {
     notice.hidden = true;
     $("#labelPreviewCaption").textContent = "选择一条瓶记录";
@@ -2140,6 +2148,48 @@ function renderLabelPreview() {
     `;
     return;
   }
+
+  if (selectedEntities.length > 1) {
+    const totalLabels = selectedEntities.reduce(
+      (total, item) => total + (item.kind === "original" ? 1 : 2),
+      0,
+    );
+    const invalid = selectedEntities
+      .map((item) => ({
+        item,
+        issue: getLabelValidationIssue(item.record),
+      }))
+      .filter((item) => item.issue);
+    notice.hidden = !invalid.length;
+    if (invalid.length) {
+      const extra = invalid.length > 1 ? `；另有 ${invalid.length - 1} 个瓶待核对` : "";
+      notice.textContent =
+        `${invalid[0].item.record.bottleNo}：${invalid[0].issue}${extra}`;
+    }
+    $("#labelPreviewCaption").textContent =
+      `已选 ${selectedEntities.length} 个瓶 · 预计 ${totalLabels} 张标签 · 25 × 8 mm`;
+    stage.innerHTML = `
+      <div class="label-preview-list">
+        ${selectedEntities
+          .map(
+            (item) => `
+              <section class="label-preview-item">
+                <div class="label-preview-item-caption">
+                  ${escapeHtml(item.record.bottleNo)}
+                  <span>${item.kind === "original" ? "原瓶 · 采集签" : "分瓶 · 两签"}</span>
+                </div>
+                ${buildPrintSet(item.record)}
+              </section>
+            `,
+          )
+          .join("")}
+      </div>
+    `;
+    fitLabelText(stage);
+    renderIcons();
+    return;
+  }
+
   if (entity.kind === "original") {
     notice.hidden = false;
     notice.textContent =
