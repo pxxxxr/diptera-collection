@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="内蒙古昆虫采集记录互动地图，按地点查看全部采集号。"
+    />
+    <title>内蒙古昆虫采集记录地图</title>
+    <link rel="stylesheet" href="leaflet.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <i data-lucide="map-pin"></i>
+          </span>
+          <div>
+            <h1>内蒙古昆虫采集记录空间分布</h1>
+            <p>研究地图 · <span id="brand-period">2024–2026</span> · 仅内蒙古</p>
+          </div>
+        </div>
+        <div class="topbar-stats" aria-label="数据概况">
+          <span><strong id="header-record-count">502</strong> 条记录</span>
+          <span><strong id="header-location-count">257</strong> 个地点</span>
+          <span><strong id="header-city-count">11</strong> 个盟市</span>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="sidebar" aria-label="筛选与地点索引">
+          <button
+            id="close-sidebar"
+            class="icon-button compact sidebar-close"
+            type="button"
+            title="收起筛选面板"
+            aria-label="收起筛选面板"
+          >
+            <i data-lucide="x"></i>
+          </button>
+          <section class="overview">
+            <div class="section-kicker">当前筛选</div>
+            <div class="primary-stat">
+              <strong>N = <span id="visible-count">502</span></strong>
+              <span>条记录</span>
+            </div>
+            <div class="stat-strip">
+              <div>
+                <span>精确坐标</span>
+                <strong id="visible-exact-count">197</strong>
+              </div>
+              <div>
+                <span>旗县近似</span>
+                <strong id="visible-approx-count">305</strong>
+              </div>
+              <div>
+                <span>地点</span>
+                <strong id="visible-location-count">257</strong>
+              </div>
+            </div>
+          </section>
+
+          <section class="filters">
+            <label class="search-field" for="record-search">
+              <i data-lucide="search" aria-hidden="true"></i>
+              <input
+                id="record-search"
+                type="search"
+                autocomplete="off"
+                placeholder="搜索采集号、地点或区县"
+              />
+              <button
+                id="clear-search"
+                class="icon-button compact"
+                type="button"
+                title="清除搜索"
+                aria-label="清除搜索"
+                hidden
+              >
+                <i data-lucide="x"></i>
+              </button>
+            </label>
+
+            <div class="filter-group">
+              <span class="filter-label">坐标精度</span>
+              <div class="segmented" id="status-filter" role="group">
+                <button class="active" type="button" data-status="all">
+                  全部
+                </button>
+                <button type="button" data-status="exact">原始坐标</button>
+                <button type="button" data-status="approx">旗县近似</button>
+              </div>
+            </div>
+
+            <div class="filter-group">
+              <span class="filter-label">采集年份</span>
+              <div class="year-filter" id="year-filter" role="group"></div>
+            </div>
+
+            <div class="filter-group">
+              <span class="filter-label">地图底图</span>
+              <div
+                class="segmented two-option"
+                id="basemap-filter"
+                role="group"
+              >
+                <button
+                  class="active"
+                  type="button"
+                  data-basemap="standard"
+                  aria-pressed="true"
+                >
+                  <i data-lucide="map"></i>
+                  标准地图
+                </button>
+                <button
+                  type="button"
+                  data-basemap="environment"
+                  aria-pressed="false"
+                >
+                  <i data-lucide="leaf"></i>
+                  生态环境
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <div class="sidebar-tabs" role="tablist" aria-label="侧栏内容">
+            <button
+              id="tab-overview"
+              class="active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-tab="overview"
+            >
+              盟市分布
+            </button>
+            <button
+              id="tab-index"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-tab="index"
+            >
+              地点索引
+              <span id="index-count">257</span>
+            </button>
+            <button
+              id="tab-zones"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-tab="zones"
+            >
+              沙地荒漠
+              <span id="zone-count">8</span>
+            </button>
+          </div>
+
+          <section id="overview-panel" class="sidebar-panel active">
+            <div class="panel-heading">
+              <span>记录数</span>
+              <button id="clear-city-filter" type="button" class="text-button" hidden>
+                查看全部
+              </button>
+            </div>
+            <div id="city-ranking" class="city-ranking"></div>
+          </section>
+
+          <section id="index-panel" class="sidebar-panel" hidden>
+            <div class="panel-heading">
+              <span>地点与采集号</span>
+              <span id="index-summary">239 个地点</span>
+            </div>
+            <div id="location-index" class="location-index"></div>
+          </section>
+
+          <section id="zones-panel" class="sidebar-panel" hidden>
+            <div class="panel-heading">
+              <span>四大沙地与四大荒漠</span>
+              <button id="clear-zone-filter" type="button" class="text-button" hidden>
+                查看全部
+              </button>
+            </div>
+            <div id="zone-ranking" class="zone-ranking"></div>
+            <p class="zone-method-note">
+              底图为 2020 年沙漠与沙地分类栅格；参考边界默认隐藏，选中区域后以实线显示。区域归属优先依据地点文字，其次依据经纬度；距呼伦贝尔沙地参考边界 20 km 内、距腾格里边界约 10 km 内且原未归属的点按周边补充。
+            </p>
+          </section>
+
+          <footer class="data-note">
+            <p>
+              实心点为原始经纬度，虚线点为旗县驻地近似位置。每个地点均列出全部采集号。
+            </p>
+            <p id="source-note">数据来源：2025昆虫采集记录数据库（最新）.xlsx</p>
+            <p>
+              标准地图核查：自然资源部标准地图 GS(2019)3333号
+            </p>
+            <p>
+              沙地/荒漠分类：2020 年 30 米蒙古高原沙漠与沙地分类栅格（2026 年正式发布）
+            </p>
+          </footer>
+        </aside>
+
+        <section class="map-panel" aria-label="内蒙古采集记录地图">
+          <div id="map"></div>
+
+          <div class="map-pane-label" aria-hidden="true">
+            <span>A</span>
+            细节分布图
+          </div>
+
+          <aside class="overview-map-panel" aria-label="内蒙古整体分布图">
+            <header class="overview-map-heading">
+              <span>B · OVERVIEW</span>
+              <h2>整体分布</h2>
+              <p>内蒙古自治区 · 点位按空间归属联动</p>
+            </header>
+            <div id="overview-map"></div>
+            <div id="overview-selection" class="overview-selection">
+              点击左侧点位，查看其所属区域与空间位置
+            </div>
+            <div id="overview-zone-summary" class="overview-zone-summary"></div>
+            <div class="overview-map-legend">
+              <span><i class="overview-dot"></i>采集地点</span>
+              <span><i class="overview-zone sand"></i>沙地</span>
+              <span><i class="overview-zone desert"></i>荒漠</span>
+            </div>
+          </aside>
+
+          <div class="map-toolbar">
+            <button
+              id="toggle-sidebar"
+              class="icon-button"
+              type="button"
+              title="筛选与地点索引"
+              aria-label="筛选与地点索引"
+            >
+              <i data-lucide="panel-left"></i>
+            </button>
+            <button
+              id="academic-mode"
+              class="icon-button"
+              type="button"
+              title="进入学术模式"
+              aria-label="进入学术模式"
+            >
+              <i data-lucide="book-open"></i>
+            </button>
+            <button
+              id="open-standard-map"
+              class="icon-button"
+              type="button"
+              title="查看审图号标准地图"
+              aria-label="查看审图号标准地图"
+            >
+              <i data-lucide="badge-check"></i>
+            </button>
+            <button
+              id="fit-map"
+              class="icon-button"
+              type="button"
+              title="回到内蒙古全境"
+              aria-label="回到内蒙古全境"
+            >
+              <i data-lucide="maximize"></i>
+            </button>
+            <button
+              id="toggle-labels"
+              class="icon-button active"
+              type="button"
+              title="显示或隐藏盟市名称"
+              aria-label="显示或隐藏盟市名称"
+              aria-pressed="true"
+            >
+              <i data-lucide="tags"></i>
+            </button>
+          </div>
+
+          <div class="map-summary" aria-live="polite">
+            <span class="summary-dot exact"></span>
+            <strong id="map-summary-text">488 条记录 · 239 个地点</strong>
+          </div>
+
+          <div class="map-north-arrow" aria-label="指北针">
+            <span></span>
+            <b>N</b>
+          </div>
+
+          <div class="map-legend">
+            <span><i class="legend-mark exact"></i>原始坐标</span>
+            <span><i class="legend-mark approx"></i>旗县近似</span>
+            <span><i class="legend-area source-desert"></i>沙漠</span>
+            <span><i class="legend-area source-mobile"></i>移动沙地</span>
+            <span><i class="legend-area source-semi-mobile"></i>半移动</span>
+            <span><i class="legend-area source-semi-fixed"></i>半固定</span>
+            <span><i class="legend-area source-fixed"></i>固定沙地</span>
+            <span><i class="legend-line"></i>盟市边界</span>
+            <p class="map-legend-note">
+              <strong>注意：</strong>色调表示沙地稳定程度；固定沙地的绿色不代表植被类型。
+            </p>
+          </div>
+
+          <div id="environment-legend" class="environment-legend" hidden>
+            <div class="environment-legend-head">
+              <strong>植被丰富度</strong>
+              <span>MODIS NDVI</span>
+            </div>
+            <div class="environment-gradient"></div>
+            <div class="environment-legend-labels">
+              <span>荒漠 / 低植被</span>
+              <span>高植被</span>
+            </div>
+            <p>2025 年 8 月盛夏植被指数</p>
+          </div>
+
+          <div class="academic-overlay" aria-hidden="true">
+            <header class="figure-heading">
+              <span class="figure-number">FIGURE 1</span>
+              <h2>内蒙古昆虫采集记录与沙地荒漠分布</h2>
+              <p>
+                2024–2026 年 · N =
+                <span id="figure-record-count">502</span>
+                · 地点
+                <span id="figure-location-count">257</span>
+              </p>
+            </header>
+
+            <div class="academic-legend" aria-label="地图图例">
+              <strong>图例</strong>
+              <div class="academic-legend-row">
+                <span><i class="academic-symbol exact"></i>原始坐标</span>
+                <span><i class="academic-symbol approx"></i>旗县近似</span>
+              </div>
+              <div class="academic-legend-row academic-size-row">
+                <span><i class="academic-size-dot small"></i>1</span>
+                <span><i class="academic-size-dot medium"></i>5</span>
+                <span><i class="academic-size-dot large"></i>20+</span>
+                <em>记录数</em>
+              </div>
+              <div class="academic-legend-row academic-source-row">
+                <span><i class="academic-area source-desert"></i>沙漠</span>
+                <span><i class="academic-area source-mobile"></i>移动沙地</span>
+                <span><i class="academic-area source-semi-mobile"></i>半移动</span>
+              </div>
+              <div class="academic-legend-row academic-source-row">
+                <span><i class="academic-area source-semi-fixed"></i>半固定</span>
+                <span><i class="academic-area source-fixed"></i>固定沙地</span>
+              </div>
+              <p class="academic-legend-note">
+                <strong>注意：</strong>色调表示沙地稳定程度；固定沙地的绿色不代表植被类型。
+              </p>
+            </div>
+
+            <figure class="academic-inset">
+              <div id="inset-map"></div>
+              <figcaption>中国位置</figcaption>
+            </figure>
+
+            <div class="north-arrow" aria-label="北箭头">
+              <span></span>
+              <b>N</b>
+            </div>
+
+            <div class="academic-caption">
+              <p>
+                图 1　内蒙古昆虫采集记录与沙地荒漠分布（2024–2026 年，N =
+                <span class="caption-record-count">502</span>）
+              </p>
+              <p>
+                注：<span class="caption-approx-count">305</span>
+                条记录缺少有效经纬度，点位使用旗县驻地近似位置；其中
+                <span class="zone-assigned-count">48</span>
+                条记录落入八大沙地/荒漠范围。坐标系统为 WGS 84。
+              </p>
+              <p>
+                数据来源：2024、2025 年昆虫采集记录数据库｜行政边界：DataV｜底图：
+                <span id="academic-basemap-note">高德地图</span>
+              </p>
+              <p>
+                沙地/荒漠分类：蒙古高原30米分辨率多时相沙漠和沙地分类数据集（1990–2020年），
+                2020 年，总体精度 92.39%。数据 DOI 10.57760/sciencedb.25841。
+              </p>
+              <p>
+                论文：Han et al. (2026), Big Earth Data, DOI 10.1080/20964471.2026.2630516；
+                数据许可 CC BY 4.0。颜色表示沙地稳定程度，固定沙地绿色不代表植被类型。
+              </p>
+              <p>
+                标准地图核查：自然资源部标准地图服务《中国分省地图—内蒙古自治区》，
+                审图号 GS(2019)3333号。叠加专题数据后的派生图需另行审核。
+              </p>
+            </div>
+
+            <button id="exit-academic" class="academic-exit" type="button">
+              返回交互模式
+            </button>
+          </div>
+
+          <aside id="record-panel" class="record-panel" hidden>
+            <button
+              id="close-record-panel"
+              class="icon-button panel-close"
+              type="button"
+              title="关闭地点详情"
+              aria-label="关闭地点详情"
+            >
+              <i data-lucide="x"></i>
+            </button>
+            <div class="record-panel-content">
+              <span class="section-kicker" id="detail-kicker">地点记录</span>
+              <h2 id="detail-title"></h2>
+              <p id="detail-subtitle" class="detail-subtitle"></p>
+              <div id="detail-summary" class="detail-summary"></div>
+              <div id="detail-numbers" class="detail-numbers"></div>
+              <div id="detail-records" class="detail-records"></div>
+            </div>
+          </aside>
+        </section>
+      </main>
+    </div>
+
+    <div id="standard-map-modal" class="standard-map-modal" hidden>
+      <div
+        class="standard-map-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="standard-map-title"
+      >
+        <button
+          id="close-standard-map"
+          class="icon-button panel-close"
+          type="button"
+          title="关闭标准地图"
+          aria-label="关闭标准地图"
+        >
+          <i data-lucide="x"></i>
+        </button>
+        <h2 id="standard-map-title">自然资源部标准地图</h2>
+        <p>
+          《中国分省地图—内蒙古自治区 1:900万 16开》　审图号：GS(2019)3333号
+        </p>
+        <img
+          src="标准地图_内蒙古_GS2019_3333.jpg"
+          alt="自然资源部内蒙古自治区标准地图，审图号GS(2019)3333号"
+        />
+        <div class="standard-map-modal-footer">
+          <span>来源：自然资源部标准地图服务系统</span>
+          <a href="http://bzdt.ch.mnr.gov.cn/" target="_blank" rel="noreferrer">
+            打开标准地图服务
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <script src="leaflet.js"></script>
+    <script src="lucide.min.js"></script>
+    <script src="map-data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

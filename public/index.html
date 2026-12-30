@@ -87,7 +87,39 @@
       </div>
     </div>
     <!-- BOOT_FALLBACK_END -->
-    <div class="app-shell">
+    <header class="module-bar" aria-label="功能板块">
+      <div class="module-brand">
+        <span class="module-brand-mark" aria-hidden="true">
+          <i data-lucide="microscope"></i>
+        </span>
+        <span>双翅目标本库</span>
+      </div>
+      <nav class="module-switch" aria-label="切换板块">
+        <button
+          class="module-tab active"
+          type="button"
+          data-module="specimen"
+          aria-pressed="true"
+        >
+          <i data-lucide="layout-dashboard"></i>
+          <span>标本库</span>
+        </button>
+        <button
+          class="module-tab"
+          type="button"
+          data-module="map"
+          aria-pressed="false"
+        >
+          <i data-lucide="map"></i>
+          <span>采集地图</span>
+        </button>
+      </nav>
+      <div class="module-context" id="moduleContext">
+        标本管理、两签打印与存放位置
+      </div>
+    </header>
+
+    <div class="app-shell" id="specimenModule">
       <aside class="sidebar" id="sidebar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
@@ -654,6 +686,22 @@
         </div>
       </main>
     </div>
+
+    <section
+      class="map-module"
+      id="mapModule"
+      aria-label="内蒙古采集地图"
+      hidden
+    >
+      <div class="map-module-loading" id="mapModuleLoading">
+        正在加载内蒙古采集地图…
+      </div>
+      <iframe
+        id="innerMongoliaMapFrame"
+        title="内蒙古昆虫采集记录空间分布"
+        data-src="./inner-mongolia-map/index.html"
+      ></iframe>
+    </section>
 
     <aside class="drawer" id="detailDrawer" aria-hidden="true">
       <div class="drawer-header">

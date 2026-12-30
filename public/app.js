@@ -152,6 +152,7 @@ const appState = {
 };
 
 let currentView = "dashboard";
+let activeModule = "specimen";
 let filters = {
   q: "",
   group: "",
@@ -222,6 +223,7 @@ document.addEventListener("DOMContentLoaded", init);
 async function init() {
   editToken = localStorage.getItem(EDIT_TOKEN_KEY) || "";
   loadA4Layout();
+  bindModuleSwitcher();
   await initializeBackend();
   bindEvents();
   buildStaticFamilyControls();
@@ -246,6 +248,65 @@ async function init() {
   renderIcons();
   document.documentElement.dataset.appReady = "true";
   scheduleTaxonomyCatalogLoad();
+}
+
+function bindModuleSwitcher() {
+  $$(".module-tab[data-module]").forEach((button) => {
+    button.addEventListener("click", () => {
+      setModule(button.dataset.module);
+    });
+  });
+  const frame = $("#innerMongoliaMapFrame");
+  if (frame) {
+    frame.addEventListener("load", () => {
+      const loading = $("#mapModuleLoading");
+      if (loading) loading.hidden = true;
+    });
+  }
+  const requested = new URLSearchParams(location.search).get("module");
+  setModule(requested === "map" ? "map" : "specimen", false);
+}
+
+function setModule(module, updateUrl = true) {
+  const next = module === "map" ? "map" : "specimen";
+  activeModule = next;
+  const specimen = $("#specimenModule");
+  const map = $("#mapModule");
+  if (specimen) specimen.hidden = next === "map";
+  if (map) map.hidden = next !== "map";
+  $$(".module-tab[data-module]").forEach((button) => {
+    const active = button.dataset.module === next;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  const context = $("#moduleContext");
+  if (context) {
+    context.textContent =
+      next === "map"
+        ? "内蒙古昆虫采集记录空间分布"
+        : "标本管理、两签打印与存放位置";
+  }
+  if (next === "map") {
+    const frame = $("#innerMongoliaMapFrame");
+    const loading = $("#mapModuleLoading");
+    if (frame && !frame.getAttribute("src")) {
+      if (loading) loading.hidden = false;
+      frame.src = frame.dataset.src || "./inner-mongolia-map/index.html";
+    }
+  } else {
+    closeMobileSidebar();
+  }
+  if (updateUrl) {
+    const url = new URL(location.href);
+    if (next === "map") {
+      url.searchParams.set("module", "map");
+      url.hash = "";
+    } else {
+      url.searchParams.delete("module");
+    }
+    history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+  renderIcons();
 }
 
 async function initializeBackend() {
