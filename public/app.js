@@ -466,6 +466,7 @@ function bindEvents() {
   $("#fillA4FromQueueButton").addEventListener("click", fillA4FromQueue);
   $("#clearA4Button").addEventListener("click", clearA4Layout);
   $("#exportA4PdfButton").addEventListener("click", exportA4Pdf);
+  $("#exportA4WordButton").addEventListener("click", exportA4Word);
   $("#a4Columns").addEventListener("change", (event) => {
     a4Columns = Number(event.target.value) || 7;
     saveA4Layout();
@@ -2769,6 +2770,486 @@ async function buildA4PdfBlob() {
   return createVectorPdfBlob(pageContents);
 }
 
+const WORD_LABEL_WIDTH_TWIPS = 1417;
+const WORD_LABEL_HEIGHT_TWIPS = 454;
+const WORD_LABEL_GAP_TWIPS = 57;
+const WORD_LABEL_BORDER_TWIPS = 20;
+const WORD_LABEL_MARGIN_X_TWIPS = 26;
+const WORD_LABEL_CONTENT_WIDTH_PT =
+  (WORD_LABEL_WIDTH_TWIPS -
+    WORD_LABEL_BORDER_TWIPS -
+    WORD_LABEL_MARGIN_X_TWIPS * 2) /
+  20;
+const WORD_LABEL_CONTENT_HEIGHT_TWIPS =
+  WORD_LABEL_HEIGHT_TWIPS - WORD_LABEL_BORDER_TWIPS;
+
+function escapeWordXml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function wordRunProperties(fontHalfPoints) {
+  return `
+    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体" w:cs="Times New Roman"/>
+    <w:sz w:val="${fontHalfPoints}"/>
+    <w:szCs w:val="${fontHalfPoints}"/>
+    <w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+  `;
+}
+
+function getWordLineBoxTwips(line) {
+  const sizePt = line.fontPt * line.scale;
+  const factor =
+    line.fontPt >= 5
+      ? 1.1
+      : Math.max(line.lineHeight, 1.15);
+  return Math.max(20, Math.round(sizePt * factor * 20));
+}
+
+function buildWordParagraph(line, afterTwips, lineBoxTwips) {
+  const requestedPt = line.fontPt * line.scale;
+  const measuredWidth = measurePdfText(line.text, requestedPt);
+  const fitRatio =
+    measuredWidth > WORD_LABEL_CONTENT_WIDTH_PT
+      ? WORD_LABEL_CONTENT_WIDTH_PT / measuredWidth
+      : 1;
+  const fontHalfPoints = Math.max(
+    2,
+    Math.round(requestedPt * fitRatio * 2),
+  );
+  const runProps = wordRunProperties(fontHalfPoints);
+  return `
+    <w:p>
+      <w:pPr>
+        <w:spacing w:before="0" w:after="${afterTwips}" w:line="${lineBoxTwips}" w:lineRule="exact"/>
+        <w:widowControl w:val="0"/>
+        <w:jc w:val="left"/>
+        <w:rPr>${runProps}</w:rPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>${runProps}</w:rPr>
+        <w:t xml:space="preserve">${escapeWordXml(line.text)}</w:t>
+      </w:r>
+    </w:p>
+  `;
+}
+
+function buildWordLabelCell(item) {
+  const lines = getA4LabelLines(item);
+  const naturalBoxes = lines.map(getWordLineBoxTwips);
+  const naturalHeight = naturalBoxes.reduce(
+    (total, value) => total + value,
+    0,
+  );
+  const fitRatio =
+    naturalHeight > WORD_LABEL_CONTENT_HEIGHT_TWIPS
+      ? WORD_LABEL_CONTENT_HEIGHT_TWIPS / naturalHeight
+      : 1;
+  const lineBoxes = naturalBoxes.map((value) =>
+    Math.max(20, Math.round(value * fitRatio)),
+  );
+  const usedHeight = lineBoxes.reduce((total, value) => total + value, 0);
+  const gapTwips =
+    lines.length > 1
+      ? Math.max(
+          0,
+          Math.floor(
+            (WORD_LABEL_CONTENT_HEIGHT_TWIPS - usedHeight) /
+              (lines.length - 1),
+          ),
+        )
+      : 0;
+  const paragraphs = lines.length
+    ? lines
+        .map((line, index) =>
+          buildWordParagraph(
+            line,
+            index < lines.length - 1 ? gapTwips : 0,
+            lineBoxes[index],
+          ),
+        )
+        .join("")
+    : `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>`;
+  const borders = `
+    <w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+    <w:left w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+    <w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+    <w:right w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+  `;
+  return `
+    <w:tc>
+      <w:tcPr>
+        <w:tcW w:w="${WORD_LABEL_WIDTH_TWIPS}" w:type="dxa"/>
+        <w:tcBorders>${borders}</w:tcBorders>
+        <w:tcMar>
+          <w:top w:w="0" w:type="dxa"/>
+          <w:left w:w="${WORD_LABEL_MARGIN_X_TWIPS}" w:type="dxa"/>
+          <w:bottom w:w="0" w:type="dxa"/>
+          <w:right w:w="${WORD_LABEL_MARGIN_X_TWIPS}" w:type="dxa"/>
+        </w:tcMar>
+        <w:vAlign w:val="top"/>
+      </w:tcPr>
+      ${paragraphs}
+    </w:tc>
+  `;
+}
+
+function buildWordSpacerCell(widthTwips) {
+  return `
+    <w:tc>
+      <w:tcPr>
+        <w:tcW w:w="${widthTwips}" w:type="dxa"/>
+        <w:tcBorders>
+          <w:top w:val="nil"/><w:left w:val="nil"/>
+          <w:bottom w:val="nil"/><w:right w:val="nil"/>
+        </w:tcBorders>
+        <w:tcMar>
+          <w:top w:w="0" w:type="dxa"/>
+          <w:left w:w="0" w:type="dxa"/>
+          <w:bottom w:w="0" w:type="dxa"/>
+          <w:right w:w="0" w:type="dxa"/>
+        </w:tcMar>
+      </w:tcPr>
+      <w:p>
+        <w:pPr>
+          <w:spacing w:before="0" w:after="0" w:line="10" w:lineRule="exact"/>
+          <w:rPr><w:sz w:val="1"/><w:szCs w:val="1"/></w:rPr>
+        </w:pPr>
+      </w:p>
+    </w:tc>
+  `;
+}
+
+function buildWordLabelRow(rowItems, columns) {
+  const cells = [];
+  rowItems.forEach((item, index) => {
+    cells.push(buildWordLabelCell(item));
+    if (index < rowItems.length - 1) {
+      cells.push(buildWordSpacerCell(WORD_LABEL_GAP_TWIPS));
+    }
+  });
+  return `
+    <w:tr>
+      <w:trPr>
+        <w:trHeight w:val="${WORD_LABEL_HEIGHT_TWIPS}" w:hRule="exact"/>
+        <w:cantSplit/>
+      </w:trPr>
+      ${cells.join("")}
+    </w:tr>
+  `;
+}
+
+function buildWordSpacerRow(columns) {
+  const cells = [];
+  for (let index = 0; index < columns; index += 1) {
+    cells.push(buildWordSpacerCell(WORD_LABEL_WIDTH_TWIPS));
+    if (index < columns - 1) {
+      cells.push(buildWordSpacerCell(WORD_LABEL_GAP_TWIPS));
+    }
+  }
+  return `
+    <w:tr>
+      <w:trPr>
+        <w:trHeight w:val="${WORD_LABEL_GAP_TWIPS}" w:hRule="exact"/>
+        <w:cantSplit/>
+      </w:trPr>
+      ${cells.join("")}
+    </w:tr>
+  `;
+}
+
+function buildWordTable(items, columns) {
+  const tableWidth =
+    columns * WORD_LABEL_WIDTH_TWIPS +
+    (columns - 1) * WORD_LABEL_GAP_TWIPS;
+  const gridColumns = [];
+  for (let index = 0; index < columns; index += 1) {
+    gridColumns.push(`<w:gridCol w:w="${WORD_LABEL_WIDTH_TWIPS}"/>`);
+    if (index < columns - 1) {
+      gridColumns.push(`<w:gridCol w:w="${WORD_LABEL_GAP_TWIPS}"/>`);
+    }
+  }
+  const rows = [];
+  const rowCount = Math.ceil(items.length / columns);
+  for (let row = 0; row < rowCount; row += 1) {
+    const rowItems = items.slice(row * columns, (row + 1) * columns);
+    rows.push(buildWordLabelRow(rowItems, columns));
+    if (row < rowCount - 1) {
+      rows.push(buildWordSpacerRow(columns));
+    }
+  }
+  return `
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:w="${tableWidth}" w:type="dxa"/>
+        <w:jc w:val="left"/>
+        <w:tblLayout w:type="fixed"/>
+        <w:tblBorders>
+          <w:top w:val="nil"/><w:left w:val="nil"/>
+          <w:bottom w:val="nil"/><w:right w:val="nil"/>
+          <w:insideH w:val="nil"/><w:insideV w:val="nil"/>
+        </w:tblBorders>
+        <w:tblCellMar>
+          <w:top w:w="0" w:type="dxa"/>
+          <w:left w:w="0" w:type="dxa"/>
+          <w:bottom w:w="0" w:type="dxa"/>
+          <w:right w:w="0" w:type="dxa"/>
+        </w:tblCellMar>
+      </w:tblPr>
+      <w:tblGrid>${gridColumns.join("")}</w:tblGrid>
+      ${rows.join("")}
+    </w:tbl>
+  `;
+}
+
+function buildWordPageBreak() {
+  return `
+    <w:p>
+      <w:pPr>
+        <w:spacing w:before="0" w:after="0" w:line="10" w:lineRule="exact"/>
+        <w:rPr><w:sz w:val="1"/><w:szCs w:val="1"/></w:rPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr><w:sz w:val="1"/><w:szCs w:val="1"/></w:rPr>
+        <w:br w:type="page"/>
+      </w:r>
+    </w:p>
+  `;
+}
+
+function buildDocumentXml(pageTables) {
+  const body = [];
+  pageTables.forEach((tableXml, index) => {
+    body.push(tableXml);
+    if (index < pageTables.length - 1) {
+      body.push(buildWordPageBreak());
+    }
+  });
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${body.join("")}
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="510" w:right="510" w:bottom="510" w:left="510" w:header="0" w:footer="0" w:gutter="0"/>
+      <w:cols w:space="720"/>
+      <w:docGrid w:linePitch="360"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`;
+}
+
+function buildStylesXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体" w:cs="Times New Roman"/>
+        <w:sz w:val="8"/>
+        <w:szCs w:val="8"/>
+        <w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+      </w:rPr>
+    </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr>
+        <w:spacing w:before="0" w:after="0"/>
+      </w:pPr>
+    </w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:qFormat/>
+  </w:style>
+  <w:style w:type="table" w:default="1" w:styleId="TableNormal">
+    <w:name w:val="Normal Table"/>
+  </w:style>
+</w:styles>`;
+}
+
+function buildContentTypesXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+</Types>`;
+}
+
+function buildRootRelsXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
+</Relationships>`;
+}
+
+function buildDocumentRelsXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+}
+
+function buildCorePropsXml() {
+  const timestamp = new Date().toISOString();
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>双翅目标本标签</dc:title>
+  <dc:creator>沈阳大学生命科学与工程学院双翅目标本库</dc:creator>
+  <dcterms:created xsi:type="dcterms:W3CDTF">${timestamp}</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">${timestamp}</dcterms:modified>
+</cp:coreProperties>`;
+}
+
+function buildAppPropsXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
+  <Application>Diptera Collection</Application>
+</Properties>`;
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value =
+        value & 1
+          ? 0xedb88320 ^ (value >>> 1)
+          : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let value = 0xffffffff;
+  for (let index = 0; index < bytes.length; index += 1) {
+    value =
+      CRC32_TABLE[(value ^ bytes[index]) & 0xff] ^ (value >>> 8);
+  }
+  return (value ^ 0xffffffff) >>> 0;
+}
+
+function createStoreZipBlob(files, contentType) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  const centralParts = [];
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 31) << 11) |
+    ((now.getMinutes() & 63) << 5) |
+    (Math.floor(now.getSeconds() / 2) & 31);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 127) << 9) |
+    (((now.getMonth() + 1) & 15) << 5) |
+    (now.getDate() & 31);
+  let offset = 0;
+
+  files.forEach((file) => {
+    const nameBytes = encoder.encode(file.name);
+    const dataBytes =
+      typeof file.content === "string"
+        ? encoder.encode(file.content)
+        : file.content;
+    const checksum = crc32(dataBytes);
+
+    const local = new Uint8Array(30 + nameBytes.length);
+    const localView = new DataView(local.buffer);
+    localView.setUint32(0, 0x04034b50, true);
+    localView.setUint16(4, 20, true);
+    localView.setUint16(6, 0, true);
+    localView.setUint16(8, 0, true);
+    localView.setUint16(10, dosTime, true);
+    localView.setUint16(12, dosDate, true);
+    localView.setUint32(14, checksum, true);
+    localView.setUint32(18, dataBytes.length, true);
+    localView.setUint32(22, dataBytes.length, true);
+    localView.setUint16(26, nameBytes.length, true);
+    localView.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    parts.push(local, dataBytes);
+
+    const central = new Uint8Array(46 + nameBytes.length);
+    const centralView = new DataView(central.buffer);
+    centralView.setUint32(0, 0x02014b50, true);
+    centralView.setUint16(4, 20, true);
+    centralView.setUint16(6, 20, true);
+    centralView.setUint16(8, 0, true);
+    centralView.setUint16(10, 0, true);
+    centralView.setUint16(12, dosTime, true);
+    centralView.setUint16(14, dosDate, true);
+    centralView.setUint32(16, checksum, true);
+    centralView.setUint32(20, dataBytes.length, true);
+    centralView.setUint32(24, dataBytes.length, true);
+    centralView.setUint16(28, nameBytes.length, true);
+    centralView.setUint16(30, 0, true);
+    centralView.setUint16(32, 0, true);
+    centralView.setUint16(34, 0, true);
+    centralView.setUint16(36, 0, true);
+    centralView.setUint32(38, 0, true);
+    centralView.setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+    centralParts.push(central);
+
+    offset += local.length + dataBytes.length;
+  });
+
+  const centralOffset = offset;
+  let centralSize = 0;
+  centralParts.forEach((part) => {
+    parts.push(part);
+    centralSize += part.length;
+  });
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(4, 0, true);
+  endView.setUint16(6, 0, true);
+  endView.setUint16(8, files.length, true);
+  endView.setUint16(10, files.length, true);
+  endView.setUint32(12, centralSize, true);
+  endView.setUint32(16, centralOffset, true);
+  endView.setUint16(20, 0, true);
+  parts.push(end);
+  return new Blob(parts, { type: contentType });
+}
+
+function buildA4WordBlob() {
+  const columns = Math.min(7, Math.max(4, Number(a4Columns) || 7));
+  const capacity = columns * 31;
+  const chunks = [];
+  for (let index = 0; index < a4Items.length; index += capacity) {
+    chunks.push(a4Items.slice(index, index + capacity));
+  }
+  const pageTables = chunks.map((chunk) =>
+    buildWordTable(chunk, columns),
+  );
+  return createStoreZipBlob(
+    [
+      { name: "[Content_Types].xml", content: buildContentTypesXml() },
+      { name: "_rels/.rels", content: buildRootRelsXml() },
+      { name: "word/document.xml", content: buildDocumentXml(pageTables) },
+      { name: "word/styles.xml", content: buildStylesXml() },
+      {
+        name: "word/_rels/document.xml.rels",
+        content: buildDocumentRelsXml(),
+      },
+      { name: "docProps/core.xml", content: buildCorePropsXml() },
+      { name: "docProps/app.xml", content: buildAppPropsXml() },
+    ],
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  );
+}
+
 function renderA4Editor() {
   const pages = $("#a4Pages");
   if (!pages) return;
@@ -2913,6 +3394,40 @@ async function exportA4Pdf() {
   } catch (error) {
     console.error("导出 A4 PDF 失败", error);
     showToast("PDF 生成失败，请重试");
+  } finally {
+    if (button) button.disabled = false;
+    if (buttonText) buttonText.textContent = originalText;
+  }
+}
+
+async function exportA4Word() {
+  if (!a4Items.length) {
+    showToast("请先加入需要打印的标签");
+    return;
+  }
+  const button = $("#exportA4WordButton");
+  const buttonText = button?.querySelector("span");
+  if (button?.disabled) return;
+  const originalText = buttonText?.textContent || "导出 Word";
+  if (button) button.disabled = true;
+  if (buttonText) buttonText.textContent = "正在生成…";
+  try {
+    showToast("正在生成 Word 文件…");
+    const wordBlob = buildA4WordBlob();
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, "0");
+    const stamp =
+      `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+      `-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    downloadBlob(
+      wordBlob,
+      `双翅目标本标签-${stamp}.docx`,
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    showToast("Word 文件已下载");
+  } catch (error) {
+    console.error("导出 A4 Word 失败", error);
+    showToast("Word 文件生成失败，请重试");
   } finally {
     if (button) button.disabled = false;
     if (buttonText) buttonText.textContent = originalText;
