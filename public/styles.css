@@ -1834,7 +1834,7 @@ input[type="checkbox"] {
 
 .a4-preview-scroll {
   min-height: 420px;
-  max-height: 78vh;
+  max-height: min(60vh, 620px);
   padding: 18px;
   overflow: auto;
   overscroll-behavior: contain;

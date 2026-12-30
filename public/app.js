@@ -2409,7 +2409,7 @@ function loadA4Layout() {
     if (Number(payload.columns) >= 4 && Number(payload.columns) <= 7) {
       a4Columns = Number(payload.columns);
     }
-    if (Number(payload.zoom) >= 0.5 && Number(payload.zoom) <= 1.5) {
+    if (Number(payload.zoom) >= 0.5 && Number(payload.zoom) <= 2.5) {
       a4Zoom = Number(payload.zoom);
     }
   } catch (error) {
@@ -3481,7 +3481,7 @@ function buildA4WordBlob() {
 function setA4Zoom(nextZoom, options = {}) {
   const save = options.save !== false;
   const clamped = Math.min(
-    1.5,
+    2.5,
     Math.max(0.5, Math.round(Number(nextZoom || 1) * 10) / 10),
   );
   a4Zoom = clamped;
