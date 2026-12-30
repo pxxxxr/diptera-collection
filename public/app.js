@@ -2408,14 +2408,27 @@ function clearA4Layout() {
   renderA4Editor();
 }
 
-const A4_PDF_DPI = 600;
 const A4_PAGE_WIDTH_PT = 595.28;
 const A4_PAGE_HEIGHT_PT = 841.89;
+const PDF_MM_TO_PT = 72 / 25.4;
+const PDF_LABEL_WIDTH = 25 * PDF_MM_TO_PT;
+const PDF_LABEL_HEIGHT = 8 * PDF_MM_TO_PT;
+const PDF_LABEL_BORDER = 0.15 * PDF_MM_TO_PT;
+const PDF_LABEL_PADDING = 0.45 * PDF_MM_TO_PT;
+const TIMES_NEW_ROMAN_WIDTHS = [
+  250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333,
+  250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278,
+  564, 564, 564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333,
+  389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944,
+  722, 722, 611, 333, 278, 333, 469, 500, 333, 444, 500, 444, 500, 444,
+  333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389,
+  278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
+];
 
 function normalizeA4Text(value) {
   return String(value || "")
     .replaceAll("\u00a0", " ")
-    .replace(/\r?\n/g, " ");
+    .replace(/[\t\r\n]+/g, " ");
 }
 
 function getA4LabelLines(item) {
@@ -2468,181 +2481,188 @@ function getA4LabelLines(item) {
     : [];
 }
 
-function drawA4Label(ctx, item, x, y, pixelsPerMm) {
-  const width = 25 * pixelsPerMm;
-  const height = 8 * pixelsPerMm;
-  const border = 0.15 * pixelsPerMm;
-  const padding = 0.45 * pixelsPerMm;
+function isPdfWideCharacter(character) {
+  return character.codePointAt(0) > 0x7e;
+}
+
+function splitPdfTextRuns(text) {
+  const runs = [];
+  let currentText = "";
+  let currentWide = null;
+  for (const character of text) {
+    const wide = isPdfWideCharacter(character);
+    if (currentWide === null || wide === currentWide) {
+      currentText += character;
+      currentWide = wide;
+    } else {
+      runs.push({ text: currentText, wide: currentWide });
+      currentText = character;
+      currentWide = wide;
+    }
+  }
+  if (currentText) {
+    runs.push({ text: currentText, wide: currentWide });
+  }
+  return runs;
+}
+
+function measurePdfRun(text, wide, fontPt) {
+  if (wide) {
+    return [...text].length * fontPt;
+  }
+  let total = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0);
+    const width =
+      code >= 32 && code <= 126
+        ? TIMES_NEW_ROMAN_WIDTHS[code - 32]
+        : 500;
+    total += (width / 1000) * fontPt;
+  }
+  return total;
+}
+
+function measurePdfText(text, fontPt) {
+  return splitPdfTextRuns(text).reduce(
+    (total, run) => total + measurePdfRun(run.text, run.wide, fontPt),
+    0,
+  );
+}
+
+function escapePdfAsciiText(text) {
+  return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
+}
+
+function encodePdfSimSunHex(text) {
+  let hex = "";
+  for (const character of text) {
+    const code = character.codePointAt(0);
+    if (code <= 0xffff) {
+      hex += code.toString(16).padStart(4, "0");
+    } else {
+      const value = code - 0x10000;
+      hex += (0xd800 + (value >> 10))
+        .toString(16)
+        .padStart(4, "0");
+      hex += (0xdc00 + (value & 0x3ff))
+        .toString(16)
+        .padStart(4, "0");
+    }
+  }
+  return hex.toUpperCase();
+}
+
+function drawPdfTextLine(
+  commands,
+  text,
+  x,
+  topY,
+  fontPt,
+  lineBoxHeight,
+  contentWidth,
+) {
+  if (!text) return;
+  const measuredWidth = measurePdfText(text, fontPt);
+  const horizontalScale =
+    measuredWidth > contentWidth && contentWidth > 0
+      ? contentWidth / measuredWidth
+      : 1;
+  const hasWideText = /[^\x20-\x7e]/.test(text);
+  const ascent = hasWideText ? 0.88 : 0.891;
+  const descent = hasWideText ? 0.12 : 0.216;
+  const baseline =
+    topY -
+    ((lineBoxHeight - (ascent + descent) * fontPt) / 2 +
+      ascent * fontPt);
+
+  if (horizontalScale < 1) {
+    commands.push("q");
+    commands.push(
+      `${horizontalScale.toFixed(5)} 0 0 1 ${(x * (1 - horizontalScale)).toFixed(3)} 0 cm`,
+    );
+  }
+  let cursor = x;
+  for (const run of splitPdfTextRuns(text)) {
+    commands.push("BT");
+    commands.push(
+      `${run.wide ? "/F2" : "/F1"} ${fontPt.toFixed(3)} Tf`,
+    );
+    commands.push(
+      `1 0 0 1 ${cursor.toFixed(3)} ${baseline.toFixed(3)} Tm`,
+    );
+    if (run.wide) {
+      commands.push(`<${encodePdfSimSunHex(run.text)}> Tj`);
+    } else {
+      commands.push(`(${escapePdfAsciiText(run.text)}) Tj`);
+    }
+    commands.push("ET");
+    cursor += measurePdfRun(run.text, run.wide, fontPt);
+  }
+  if (horizontalScale < 1) {
+    commands.push("Q");
+  }
+}
+
+function drawPdfLabel(commands, item, x, topY) {
+  const width = PDF_LABEL_WIDTH;
+  const height = PDF_LABEL_HEIGHT;
+  const border = PDF_LABEL_BORDER;
+  const padding = PDF_LABEL_PADDING;
+  const labelBottom = topY - height;
   const content = {
     x: x + border + padding,
-    y: y + border + padding,
+    y: labelBottom + border + padding,
     width: width - (border + padding) * 2,
     height: height - (border + padding) * 2,
   };
   const lines = getA4LabelLines(item);
-  const pixelsPerPt = A4_PDF_DPI / 72;
 
-  ctx.save();
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = "#000000";
-  ctx.lineWidth = border;
-  ctx.strokeRect(
-    x + border / 2,
-    y + border / 2,
-    width - border,
-    height - border,
+  commands.push("q");
+  commands.push("0 0 0 RG");
+  commands.push(`${border.toFixed(4)} w`);
+  commands.push(
+    `${(x + border / 2).toFixed(3)} ${(labelBottom + border / 2).toFixed(3)} ${(width - border).toFixed(3)} ${(height - border).toFixed(3)} re S`,
   );
-  ctx.beginPath();
-  ctx.rect(
-    x + border,
-    y + border,
-    width - border * 2,
-    height - border * 2,
+  commands.push(
+    `${content.x.toFixed(3)} ${content.y.toFixed(3)} ${content.width.toFixed(3)} ${content.height.toFixed(3)} re W n`,
   );
-  ctx.clip();
-
   if (!lines.length) {
-    ctx.restore();
+    commands.push("Q");
     return;
   }
 
   const naturalHeight = lines.reduce(
-    (total, line) =>
-      total +
-      line.fontPt * line.scale * pixelsPerPt * line.lineHeight,
+    (total, line) => total + line.fontPt * line.scale * line.lineHeight,
     0,
   );
-  const fitRatio = Math.min(1, content.height / naturalHeight);
+  const fitRatio =
+    naturalHeight > 0 ? Math.min(1, content.height / naturalHeight) : 1;
   const lineBoxes = lines.map(
-    (line) =>
-      line.fontPt *
-      line.scale *
-      pixelsPerPt *
-      line.lineHeight *
-      fitRatio,
+    (line) => line.fontPt * line.scale * line.lineHeight * fitRatio,
   );
   const usedHeight = lineBoxes.reduce((total, value) => total + value, 0);
   const gap =
     lines.length > 1
       ? Math.max(0, (content.height - usedHeight) / (lines.length - 1))
       : 0;
-  const fontFamily = '"Times New Roman", "SimSun", serif';
-  let currentY = content.y;
-
+  let currentTop = content.y + content.height;
   lines.forEach((line, index) => {
-    const fontSize = line.fontPt * line.scale * pixelsPerPt;
-    const lineBoxHeight = lineBoxes[index];
-    ctx.fillStyle = "#000000";
-    ctx.font = `400 ${fontSize}px ${fontFamily}`;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    const metrics = ctx.measureText(line.text);
-    const ascent =
-      metrics.fontBoundingBoxAscent > 0
-        ? metrics.fontBoundingBoxAscent
-        : fontSize * 0.82;
-    const descent =
-      metrics.fontBoundingBoxDescent > 0
-        ? metrics.fontBoundingBoxDescent
-        : fontSize * 0.18;
-    const baseline =
-      currentY +
-      (lineBoxHeight - ascent - descent) / 2 +
-      ascent;
-    ctx.fillText(line.text, content.x, baseline);
-    currentY += lineBoxHeight + gap;
-  });
-  ctx.restore();
-}
-
-function canvasToBlob(canvas, type, quality) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error("无法生成 PDF 页面图像"));
-        }
-      },
-      type,
-      quality,
+    const fontPt = line.fontPt * line.scale;
+    drawPdfTextLine(
+      commands,
+      line.text,
+      content.x,
+      currentTop,
+      fontPt,
+      lineBoxes[index],
+      content.width,
     );
+    currentTop -= lineBoxes[index] + gap;
   });
+  commands.push("Q");
 }
 
-function grayscalePage(ctx, width, height) {
-  const pixels = ctx.getImageData(0, 0, width, height).data;
-  const grayscale = new Uint8Array(width * height);
-  for (let offset = 0, index = 0; offset < pixels.length; offset += 4) {
-    grayscale[index] = Math.round(
-      (pixels[offset] * 299 +
-        pixels[offset + 1] * 587 +
-        pixels[offset + 2] * 114) /
-        1000,
-    );
-    index += 1;
-  }
-  return grayscale;
-}
-
-async function compressDeflate(bytes) {
-  const stream = new Blob([bytes])
-    .stream()
-    .pipeThrough(new CompressionStream("deflate"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-async function renderA4PageImage(items, columns) {
-  const pixelsPerMm = A4_PDF_DPI / 25.4;
-  const width = Math.round(210 * pixelsPerMm);
-  const height = Math.round(297 * pixelsPerMm);
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d", { alpha: false });
-  if (!ctx) throw new Error("浏览器无法创建 PDF 画布");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, width, height);
-  ctx.imageSmoothingEnabled = true;
-
-  items.forEach((item, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    const x = (9 + column * 26) * pixelsPerMm;
-    const y = (9 + row * 9) * pixelsPerMm;
-    drawA4Label(ctx, item, x, y, pixelsPerMm);
-  });
-
-  let image;
-  if (typeof CompressionStream === "function") {
-    const grayscale = grayscalePage(ctx, width, height);
-    image = {
-      width,
-      height,
-      data: await compressDeflate(grayscale),
-      filter: "FlateDecode",
-      colorSpace: "DeviceGray",
-      bitsPerComponent: 8,
-    };
-  } else {
-    const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.95);
-    image = {
-      width,
-      height,
-      data: new Uint8Array(await jpegBlob.arrayBuffer()),
-      filter: "DCTDecode",
-      colorSpace: "DeviceRGB",
-      bitsPerComponent: 8,
-    };
-  }
-  canvas.width = 0;
-  canvas.height = 0;
-  return image;
-}
-
-function createImagePdfBlob(pages) {
+function createVectorPdfBlob(pageContents) {
   const encoder = new TextEncoder();
   const parts = [];
   const offsets = [];
@@ -2659,35 +2679,52 @@ function createImagePdfBlob(pages) {
   const endObject = () => pushText("endobj\n");
 
   pushText("%PDF-1.4\n");
-  const pageObjectIds = pages.map((_, index) => `${3 + index * 3} 0 R`);
+  pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+  const pageObjectIds = pageContents.map(
+    (_, index) => `${8 + index * 2} 0 R`,
+  );
   beginObject(1);
   pushText("<< /Type /Catalog /Pages 2 0 R >>\n");
   endObject();
   beginObject(2);
   pushText(
-    `<< /Type /Pages /Kids [${pageObjectIds.join(" ")}] /Count ${pages.length} >>\n`,
+    `<< /Type /Pages /Kids [${pageObjectIds.join(" ")}] /Count ${pageContents.length} >>\n`,
+  );
+  endObject();
+  beginObject(3);
+  pushText(
+    `<< /Type /Font /Subtype /TrueType /BaseFont /TimesNewRomanPSMT /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [${TIMES_NEW_ROMAN_WIDTHS.join(" ")}] /FontDescriptor 7 0 R >>\n`,
+  );
+  endObject();
+  beginObject(4);
+  pushText(
+    "<< /Type /Font /Subtype /Type0 /BaseFont /SimSun /Encoding /UniGB-UCS2-H /DescendantFonts [5 0 R] >>\n",
+  );
+  endObject();
+  beginObject(5);
+  pushText(
+    "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /SimSun /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /FontDescriptor 6 0 R /DW 1000 /CIDToGIDMap /Identity >>\n",
+  );
+  endObject();
+  beginObject(6);
+  pushText(
+    "<< /Type /FontDescriptor /FontName /SimSun /Flags 4 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>\n",
+  );
+  endObject();
+  beginObject(7);
+  pushText(
+    "<< /Type /FontDescriptor /FontName /TimesNewRomanPSMT /Flags 34 /FontBBox [-568 -307 2046 1007] /ItalicAngle 0 /Ascent 891 /Descent -216 /CapHeight 662 /StemV 80 >>\n",
   );
   endObject();
 
-  pages.forEach((page, index) => {
-    const pageId = 3 + index * 3;
-    const imageId = pageId + 1;
-    const contentId = pageId + 2;
+  pageContents.forEach((content, index) => {
+    const pageId = 8 + index * 2;
+    const contentId = pageId + 1;
     beginObject(pageId);
     pushText(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_PAGE_WIDTH_PT} ${A4_PAGE_HEIGHT_PT}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\n`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_PAGE_WIDTH_PT} ${A4_PAGE_HEIGHT_PT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>\n`,
     );
     endObject();
-
-    beginObject(imageId);
-    pushText(
-      `<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /${page.colorSpace} /BitsPerComponent ${page.bitsPerComponent} /Filter /${page.filter} /Length ${page.data.length} >>\nstream\n`,
-    );
-    pushBytes(page.data);
-    pushText("\nendstream\n");
-    endObject();
-
-    const content = `q\n${A4_PAGE_WIDTH_PT} 0 0 ${A4_PAGE_HEIGHT_PT} 0 0 cm\n/Im0 Do\nQ\n`;
     const contentBytes = encoder.encode(content);
     beginObject(contentId);
     pushText(`<< /Length ${contentBytes.length} >>\nstream\n`);
@@ -2696,7 +2733,7 @@ function createImagePdfBlob(pages) {
     endObject();
   });
 
-  const objectCount = 2 + pages.length * 3;
+  const objectCount = 7 + pageContents.length * 2;
   const xrefOffset = byteLength;
   pushText(`xref\n0 ${objectCount + 1}\n`);
   pushText("0000000000 65535 f \n");
@@ -2716,11 +2753,18 @@ async function buildA4PdfBlob() {
   for (let index = 0; index < a4Items.length; index += capacity) {
     chunks.push(a4Items.slice(index, index + capacity));
   }
-  const pages = [];
-  for (const chunk of chunks) {
-    pages.push(await renderA4PageImage(chunk, columns));
-  }
-  return createImagePdfBlob(pages);
+  const pageContents = chunks.map((chunk) => {
+    const commands = ["0 0 0 rg"];
+    chunk.forEach((item, index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      const x = (9 + column * 26) * PDF_MM_TO_PT;
+      const topY = A4_PAGE_HEIGHT_PT - (9 + row * 9) * PDF_MM_TO_PT;
+      drawPdfLabel(commands, item, x, topY);
+    });
+    return commands.join("\n");
+  });
+  return createVectorPdfBlob(pageContents);
 }
 
 function renderA4Editor() {
