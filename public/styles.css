@@ -1600,6 +1600,14 @@ input[type="checkbox"] {
   line-height: 1.05;
 }
 
+.taxon-latin {
+  font-style: italic;
+}
+
+.species-chinese {
+  font-style: normal;
+}
+
 .collection-line {
   overflow: hidden;
   font-size: 8pt;

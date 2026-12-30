@@ -704,6 +704,9 @@ async function ensureTaxonomyCatalog() {
       indexTaxonomyCatalog(catalog);
       updateTaxonomyCatalogStatus();
       syncTaxonomyCatalogToForm();
+      if (currentView === "labels") {
+        renderLabelView();
+      }
       return catalog;
     })
     .catch((error) => {
@@ -2359,6 +2362,7 @@ function makeA4Item(record, type, sourceKind) {
     type,
     contentHtml: labelInnerHtml(labelHtml),
     fontScale: 1,
+    customEdited: false,
   };
 }
 
@@ -2425,6 +2429,15 @@ const TIMES_NEW_ROMAN_WIDTHS = [
   333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389,
   278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
 ];
+const TIMES_NEW_ROMAN_ITALIC_WIDTHS = [
+  250, 333, 420, 500, 500, 833, 778, 214, 333, 333, 500, 675, 250, 333,
+  250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333,
+  675, 675, 675, 500, 920, 611, 611, 667, 722, 611, 611, 722, 722, 333,
+  444, 667, 556, 833, 667, 722, 611, 722, 611, 500, 556, 722, 611, 833,
+  611, 556, 556, 389, 278, 389, 422, 500, 333, 500, 500, 444, 500, 444,
+  278, 500, 500, 278, 278, 444, 278, 722, 500, 500, 500, 500, 389, 389,
+  278, 500, 444, 667, 444, 444, 389, 400, 275, 400, 541,
+];
 
 function normalizeA4Text(value) {
   return String(value || "")
@@ -2446,16 +2459,20 @@ function getA4LabelLines(item) {
     );
     const lines = [];
     if (code) {
+      const codeLine = getA4LineData(code);
       lines.push({
-        text: normalizeA4Text(code.textContent),
+        text: codeLine.text,
+        runs: codeLine.runs,
         fontPt: 5,
         lineHeight: 1.05,
         scale,
       });
     }
     locationLines.forEach((line) => {
+      const lineData = getA4LineData(line);
       lines.push({
-        text: normalizeA4Text(line.textContent),
+        text: lineData.text,
+        runs: lineData.runs,
         fontPt: 4,
         lineHeight: 1.2,
         scale,
@@ -2468,18 +2485,72 @@ function getA4LabelLines(item) {
     wrapper.querySelectorAll(".collection-line"),
   );
   if (collectionLines.length) {
-    return collectionLines.map((line) => ({
-      text: normalizeA4Text(line.textContent),
-      fontPt: line.classList.contains("collection-line-strong") ? 5 : 4,
-      lineHeight: 1.06,
-      scale,
-    }));
+    return collectionLines.map((line) => {
+      const lineData = getA4LineData(line);
+      return {
+        text: lineData.text,
+        runs: lineData.runs,
+        fontPt: line.classList.contains("collection-line-strong") ? 5 : 4,
+        lineHeight: 1.06,
+        scale,
+      };
+    });
   }
 
   const fallbackText = normalizeA4Text(wrapper.textContent);
   return fallbackText
-    ? [{ text: fallbackText, fontPt: 4, lineHeight: 1.06, scale }]
+    ? [
+        {
+          text: fallbackText,
+          runs: [{ text: fallbackText, italic: false }],
+          fontPt: 4,
+          lineHeight: 1.06,
+          scale,
+        },
+      ]
     : [];
+}
+
+function appendA4TextRun(runs, text, italic) {
+  const normalized = normalizeA4Text(text);
+  if (!normalized) return;
+  const previous = runs.at(-1);
+  if (previous && previous.italic === Boolean(italic)) {
+    previous.text += normalized;
+  } else {
+    runs.push({ text: normalized, italic: Boolean(italic) });
+  }
+}
+
+function collectA4ElementRuns(node, italic, runs) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    appendA4TextRun(runs, node.nodeValue || "", italic);
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  if (node.tagName === "BR") {
+    appendA4TextRun(runs, " ", italic);
+    return;
+  }
+  const isItalic =
+    italic ||
+    node.tagName === "EM" ||
+    node.tagName === "I" ||
+    node.classList.contains("taxon-latin");
+  Array.from(node.childNodes).forEach((child) =>
+    collectA4ElementRuns(child, isItalic, runs),
+  );
+}
+
+function getA4LineData(element) {
+  const runs = [];
+  Array.from(element.childNodes).forEach((child) =>
+    collectA4ElementRuns(child, false, runs),
+  );
+  return {
+    runs,
+    text: runs.map((run) => run.text).join(""),
+  };
 }
 
 function isPdfWideCharacter(character) {
@@ -2507,16 +2578,46 @@ function splitPdfTextRuns(text) {
   return runs;
 }
 
-function measurePdfRun(text, wide, fontPt) {
+function splitPdfStyledRuns(line) {
+  const styledRuns = Array.isArray(line?.runs) && line.runs.length
+    ? line.runs
+    : [{ text: line?.text || "", italic: false }];
+  const output = [];
+  const pushRun = (text, wide, italic) => {
+    if (!text) return;
+    const previous = output.at(-1);
+    if (
+      previous &&
+      previous.wide === wide &&
+      previous.italic === italic
+    ) {
+      previous.text += text;
+    } else {
+      output.push({ text, wide, italic });
+    }
+  };
+  styledRuns.forEach((styledRun) => {
+    for (const character of styledRun.text) {
+      const wide = isPdfWideCharacter(character);
+      pushRun(character, wide, Boolean(styledRun.italic) && !wide);
+    }
+  });
+  return output;
+}
+
+function measurePdfRun(text, wide, fontPt, italic = false) {
   if (wide) {
     return [...text].length * fontPt;
   }
+  const widths = italic
+    ? TIMES_NEW_ROMAN_ITALIC_WIDTHS
+    : TIMES_NEW_ROMAN_WIDTHS;
   let total = 0;
   for (const character of text) {
     const code = character.codePointAt(0);
     const width =
       code >= 32 && code <= 126
-        ? TIMES_NEW_ROMAN_WIDTHS[code - 32]
+        ? widths[code - 32]
         : 500;
     total += (width / 1000) * fontPt;
   }
@@ -2525,7 +2626,17 @@ function measurePdfRun(text, wide, fontPt) {
 
 function measurePdfText(text, fontPt) {
   return splitPdfTextRuns(text).reduce(
-    (total, run) => total + measurePdfRun(run.text, run.wide, fontPt),
+    (total, run) =>
+      total + measurePdfRun(run.text, run.wide, fontPt, false),
+    0,
+  );
+}
+
+function measurePdfLine(line, fontPt) {
+  return splitPdfStyledRuns(line).reduce(
+    (total, run) =>
+      total +
+      measurePdfRun(run.text, run.wide, fontPt, run.italic),
     0,
   );
 }
@@ -2555,15 +2666,17 @@ function encodePdfSimSunHex(text) {
 
 function drawPdfTextLine(
   commands,
-  text,
+  line,
   x,
   topY,
   fontPt,
   lineBoxHeight,
   contentWidth,
 ) {
+  const text = line.text || "";
   if (!text) return;
-  const measuredWidth = measurePdfText(text, fontPt);
+  const runs = splitPdfStyledRuns(line);
+  const measuredWidth = measurePdfLine(line, fontPt);
   const horizontalScale =
     measuredWidth > contentWidth && contentWidth > 0
       ? contentWidth / measuredWidth
@@ -2583,10 +2696,10 @@ function drawPdfTextLine(
     );
   }
   let cursor = x;
-  for (const run of splitPdfTextRuns(text)) {
+  for (const run of runs) {
     commands.push("BT");
     commands.push(
-      `${run.wide ? "/F2" : "/F1"} ${fontPt.toFixed(3)} Tf`,
+      `${run.wide ? "/F2" : run.italic ? "/F3" : "/F1"} ${fontPt.toFixed(3)} Tf`,
     );
     commands.push(
       `1 0 0 1 ${cursor.toFixed(3)} ${baseline.toFixed(3)} Tm`,
@@ -2597,7 +2710,12 @@ function drawPdfTextLine(
       commands.push(`(${escapePdfAsciiText(run.text)}) Tj`);
     }
     commands.push("ET");
-    cursor += measurePdfRun(run.text, run.wide, fontPt);
+    cursor += measurePdfRun(
+      run.text,
+      run.wide,
+      fontPt,
+      run.italic,
+    );
   }
   if (horizontalScale < 1) {
     commands.push("Q");
@@ -2651,7 +2769,7 @@ function drawPdfLabel(commands, item, x, topY) {
     const fontPt = line.fontPt * line.scale;
     drawPdfTextLine(
       commands,
-      line.text,
+      line,
       content.x,
       currentTop,
       fontPt,
@@ -2682,7 +2800,7 @@ function createVectorPdfBlob(pageContents) {
   pushText("%PDF-1.7\n");
   pushBytes(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
   const pageObjectIds = pageContents.map(
-    (_, index) => `${8 + index * 2} 0 R`,
+    (_, index) => `${10 + index * 2} 0 R`,
   );
   beginObject(1);
   pushText(
@@ -2719,13 +2837,23 @@ function createVectorPdfBlob(pageContents) {
     "<< /Type /FontDescriptor /FontName /TimesNewRomanPSMT /Flags 34 /FontBBox [-568 -307 2046 1007] /ItalicAngle 0 /Ascent 891 /Descent -216 /CapHeight 662 /StemV 80 >>\n",
   );
   endObject();
+  beginObject(8);
+  pushText(
+    `<< /Type /Font /Subtype /TrueType /BaseFont /TimesNewRomanPS-ItalicMT /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [${TIMES_NEW_ROMAN_ITALIC_WIDTHS.join(" ")}] /FontDescriptor 9 0 R >>\n`,
+  );
+  endObject();
+  beginObject(9);
+  pushText(
+    "<< /Type /FontDescriptor /FontName /TimesNewRomanPS-ItalicMT /Flags 98 /FontBBox [-498 -268 1330 989] /ItalicAngle -15.5 /Ascent 891 /Descent -216 /CapHeight 662 /StemV 80 >>\n",
+  );
+  endObject();
 
   pageContents.forEach((content, index) => {
-    const pageId = 8 + index * 2;
+    const pageId = 10 + index * 2;
     const contentId = pageId + 1;
     beginObject(pageId);
     pushText(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_PAGE_WIDTH_PT} ${A4_PAGE_HEIGHT_PT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>\n`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_PAGE_WIDTH_PT} ${A4_PAGE_HEIGHT_PT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 8 0 R >> >> /Contents ${contentId} 0 R >>\n`,
     );
     endObject();
     const contentBytes = encoder.encode(content);
@@ -2736,7 +2864,7 @@ function createVectorPdfBlob(pageContents) {
     endObject();
   });
 
-  const objectCount = 7 + pageContents.length * 2;
+  const objectCount = 9 + pageContents.length * 2;
   const xrefOffset = byteLength;
   pushText(`xref\n0 ${objectCount + 1}\n`);
   pushText("0000000000 65535 f \n");
@@ -2790,9 +2918,10 @@ function escapeWordXml(value) {
     .replaceAll(">", "&gt;");
 }
 
-function wordRunProperties(fontHalfPoints) {
+function wordRunProperties(fontHalfPoints, italic = false) {
   return `
     <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体" w:cs="Times New Roman"/>
+    ${italic ? "<w:i/><w:iCs/>" : ""}
     <w:sz w:val="${fontHalfPoints}"/>
     <w:szCs w:val="${fontHalfPoints}"/>
     <w:lang w:val="en-US" w:eastAsia="zh-CN"/>
@@ -2810,7 +2939,7 @@ function getWordLineBoxTwips(line) {
 
 function buildWordParagraph(line, afterTwips, lineBoxTwips) {
   const requestedPt = line.fontPt * line.scale;
-  const measuredWidth = measurePdfText(line.text, requestedPt);
+  const measuredWidth = measurePdfLine(line, requestedPt);
   const fitRatio =
     measuredWidth > WORD_LABEL_CONTENT_WIDTH_PT
       ? WORD_LABEL_CONTENT_WIDTH_PT / measuredWidth
@@ -2820,6 +2949,20 @@ function buildWordParagraph(line, afterTwips, lineBoxTwips) {
     Math.round(requestedPt * fitRatio * 2),
   );
   const runProps = wordRunProperties(fontHalfPoints);
+  const runs = splitPdfStyledRuns(line);
+  const runXml = runs.length
+    ? runs
+        .map((run) => {
+          const props = wordRunProperties(fontHalfPoints, run.italic);
+          return `
+            <w:r>
+              <w:rPr>${props}</w:rPr>
+              <w:t xml:space="preserve">${escapeWordXml(run.text)}</w:t>
+            </w:r>
+          `;
+        })
+        .join("")
+    : `<w:r><w:rPr>${runProps}</w:rPr><w:t xml:space="preserve"></w:t></w:r>`;
   return `
     <w:p>
       <w:pPr>
@@ -2828,10 +2971,7 @@ function buildWordParagraph(line, afterTwips, lineBoxTwips) {
         <w:jc w:val="left"/>
         <w:rPr>${runProps}</w:rPr>
       </w:pPr>
-      <w:r>
-        <w:rPr>${runProps}</w:rPr>
-        <w:t xml:space="preserve">${escapeWordXml(line.text)}</w:t>
-      </w:r>
+      ${runXml}
     </w:p>
   `;
 }
@@ -3253,6 +3393,7 @@ function buildA4WordBlob() {
 function renderA4Editor() {
   const pages = $("#a4Pages");
   if (!pages) return;
+  upgradeA4ItemsMarkup();
   $("#a4Columns").value = String(a4Columns);
   $("#a4Zoom").value = String(Math.round(a4Zoom * 100));
   $("#a4ZoomValue").textContent = `${Math.round(a4Zoom * 100)}%`;
@@ -3328,6 +3469,7 @@ function handleA4Input(event) {
   const item = a4Items.find((entry) => entry.id === label.dataset.a4ItemId);
   if (!item) return;
   item.contentHtml = label.innerHTML;
+  item.customEdited = true;
   saveA4Layout();
 }
 
@@ -3379,6 +3521,8 @@ async function exportA4Pdf() {
     showToast("正在生成 A4 PDF…");
     if (document.fonts?.ready) await document.fonts.ready;
     await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    await ensureTaxonomyCatalog().catch(() => {});
+    upgradeA4ItemsMarkup();
     const pdfBlob = await buildA4PdfBlob();
     const now = new Date();
     const pad = (value) => String(value).padStart(2, "0");
@@ -3413,6 +3557,8 @@ async function exportA4Word() {
   if (buttonText) buttonText.textContent = "正在生成…";
   try {
     showToast("正在生成 Word 文件…");
+    await ensureTaxonomyCatalog().catch(() => {});
+    upgradeA4ItemsMarkup();
     const wordBlob = buildA4WordBlob();
     const now = new Date();
     const pad = (value) => String(value).padStart(2, "0");
@@ -3493,6 +3639,42 @@ function buildCollectionLabel(record) {
   `;
 }
 
+function isDeterminedSpeciesRecord(record) {
+  const species = String(record.species || "").trim();
+  if (!species) return false;
+  if (record.rank === "形态种" || record.rank === "种团") return false;
+  return !/^sp\.?(?:\s|$)|^spp\.?(?:\s|$)|^sp\s+\d/i.test(
+    species,
+  );
+}
+
+function getSpeciesLatinName(record) {
+  const rawSpecies = String(record.species || "").trim();
+  if (!rawSpecies) return "";
+  const genus = String(record.genus || "").trim();
+  if (!genus) return rawSpecies;
+  if (rawSpecies.toLowerCase().startsWith(`${genus.toLowerCase()} `)) {
+    return rawSpecies;
+  }
+  return `${genus} ${rawSpecies}`;
+}
+
+function getSpeciesChineseName(record) {
+  if (record.speciesChinese) return String(record.speciesChinese).trim();
+  if (!taxonomyCatalog) return "";
+  const entry = findSpeciesEntry(
+    record.group,
+    record.family,
+    record.genus,
+    record.species,
+  );
+  return entry?.chinese || "";
+}
+
+function taxonLatinHtml(text) {
+  return `<em class="taxon-latin">${escapeHtml(text)}</em>`;
+}
+
 function buildLocationLabel(record) {
   if (record.recordType === "originalBottle") {
     return `
@@ -3503,6 +3685,80 @@ function buildLocationLabel(record) {
       </article>
     `;
   }
+  const genusPieces = [];
+  if (record.genusChinese) {
+    genusPieces.push(escapeHtml(record.genusChinese));
+  }
+  if (record.genus) {
+    const genusLatin = [
+      record.genus,
+      record.subgenus ? `(${record.subgenus})` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    genusPieces.push(taxonLatinHtml(genusLatin));
+  }
+  const secondLine = `属：${genusPieces.join(" ")}`;
+
+  const rawSpecies = String(record.species || "").trim();
+  const determinedSpecies = isDeterminedSpeciesRecord(record);
+  const speciesChinese = determinedSpecies
+    ? getSpeciesChineseName(record)
+    : "";
+  const speciesLatin = getSpeciesLatinName(record);
+  let speciesHtml = "";
+  if (speciesLatin) {
+    if (determinedSpecies) {
+      speciesHtml = taxonLatinHtml(speciesLatin);
+    } else {
+      const genus = String(record.genus || "").trim();
+      if (
+        genus &&
+        speciesLatin.toLowerCase().startsWith(`${genus.toLowerCase()} `)
+      ) {
+        speciesHtml =
+          `${taxonLatinHtml(genus)} ` +
+          escapeHtml(speciesLatin.slice(genus.length + 1));
+      } else {
+        speciesHtml = escapeHtml(speciesLatin);
+      }
+    }
+  }
+  if (speciesChinese) {
+    speciesHtml += ` <span class="species-chinese">${escapeHtml(speciesChinese)}</span>`;
+  }
+  const thirdLine = `种：${speciesHtml}`;
+  return `
+    <article class="print-label location-label">
+      <div class="location-code">${escapeHtml(buildLocationCode(record))}</div>
+      <div class="location-line">${secondLine}</div>
+      <div class="location-line">${thirdLine}</div>
+    </article>
+  `;
+}
+
+function getA4SourceRecord(item) {
+  if (!item?.recordId) return null;
+  if (item.sourceKind === "original") {
+    return getOriginal(item.recordId);
+  }
+  return getRecord(item.recordId) || getOriginal(item.recordId);
+}
+
+function normalizeA4MarkupForCompare(html) {
+  return String(html || "")
+    .replace(/>\s+</g, "><")
+    .trim();
+}
+
+function buildLegacyLocationContentHtml(record) {
+  if (record.recordType === "originalBottle") {
+    return (
+      `<div class="location-code">${escapeHtml(buildLocationCode(record))}</div>` +
+      `<div class="location-line">属：</div>` +
+      `<div class="location-line">种：</div>`
+    );
+  }
   const genusLatinText = [
     record.genus,
     record.subgenus ? `(${record.subgenus})` : "",
@@ -3512,18 +3768,38 @@ function buildLocationLabel(record) {
   const genusText = [record.genusChinese, genusLatinText]
     .filter(Boolean)
     .join(" ");
-  const secondLine = `属：${genusText}`;
   const speciesText = record.species
     ? [record.genus, record.species].filter(Boolean).join(" ")
     : "";
-  const thirdLine = `种：${speciesText}`;
-  return `
-    <article class="print-label location-label">
-      <div class="location-code">${escapeHtml(buildLocationCode(record))}</div>
-      <div class="location-line">${escapeHtml(secondLine)}</div>
-      <div class="location-line">${escapeHtml(thirdLine)}</div>
-    </article>
-  `;
+  return (
+    `<div class="location-code">${escapeHtml(buildLocationCode(record))}</div>` +
+    `<div class="location-line">${escapeHtml(`属：${genusText}`)}</div>` +
+    `<div class="location-line">${escapeHtml(`种：${speciesText}`)}</div>`
+  );
+}
+
+function upgradeA4ItemsMarkup() {
+  let changed = false;
+  a4Items.forEach((item) => {
+    if (item.type !== "location") return;
+    const record = getA4SourceRecord(item);
+    if (!record) return;
+    if (typeof item.customEdited !== "boolean") {
+      const legacy = buildLegacyLocationContentHtml(record);
+      item.customEdited =
+        normalizeA4MarkupForCompare(item.contentHtml) !==
+        normalizeA4MarkupForCompare(legacy);
+      changed = true;
+    }
+    if (!item.customEdited) {
+      const fresh = labelInnerHtml(buildLocationLabel(record));
+      if (item.contentHtml !== fresh) {
+        item.contentHtml = fresh;
+        changed = true;
+      }
+    }
+  });
+  if (changed) saveA4Layout();
 }
 
 function buildLocationCode(record) {
