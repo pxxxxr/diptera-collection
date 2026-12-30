@@ -190,6 +190,9 @@ let a4Columns = 7;
 let a4Zoom = 1.2;
 let a4HorizontalDragState = null;
 let a4LastWheelZoomAt = 0;
+let a4UndoStack = [];
+let a4EditingItemId = null;
+const A4_UNDO_LIMIT = 50;
 let saveChain = Promise.resolve();
 let toastTimer = null;
 let auditBaseline = { original: new Map(), record: new Map() };
@@ -531,14 +534,19 @@ function bindEvents() {
   $("#exportA4PdfButton").addEventListener("click", exportA4Pdf);
   $("#exportA4WordButton").addEventListener("click", exportA4Word);
   $("#a4Columns").addEventListener("change", (event) => {
-    a4Columns = Number(event.target.value) || 7;
+    const nextColumns = Number(event.target.value) || 7;
+    if (nextColumns === a4Columns) return;
+    pushA4Undo();
+    a4Columns = nextColumns;
     saveA4Layout();
     renderA4Editor();
   });
   $("#a4Zoom").addEventListener("input", (event) => {
     setA4Zoom(Number(event.target.value) / 100);
   });
+  $("#undoA4Button").addEventListener("click", undoA4Change);
   $("#a4Pages").addEventListener("focusin", handleA4Focus);
+  $("#a4Pages").addEventListener("focusout", handleA4FocusOut);
   $("#a4Pages").addEventListener("input", handleA4Input);
   $("#a4ItemControls").addEventListener("click", handleA4ItemAction);
   $("#a4PreviewScroll").addEventListener("wheel", handleA4PreviewWheel, {
@@ -2472,6 +2480,7 @@ function addCurrentToA4() {
     return;
   }
   const copies = getLabelCopies();
+  pushA4Undo();
   addEntityToA4(entity, copies);
   activeA4ItemId = a4Items.at(-1)?.id || null;
   saveA4Layout();
@@ -2486,6 +2495,7 @@ function fillA4FromQueue() {
     return;
   }
   const copies = getLabelCopies();
+  pushA4Undo();
   a4Items = [];
   entities.forEach((entity) => addEntityToA4(entity, copies));
   activeA4ItemId = a4Items[0]?.id || null;
@@ -2495,10 +2505,53 @@ function fillA4FromQueue() {
 }
 
 function clearA4Layout() {
+  if (!a4Items.length) return;
+  pushA4Undo();
   a4Items = [];
   activeA4ItemId = null;
   saveA4Layout();
   renderA4Editor();
+}
+
+function cloneA4Value(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function snapshotA4State() {
+  return {
+    items: cloneA4Value(a4Items),
+    columns: a4Columns,
+    activeA4ItemId,
+  };
+}
+
+function updateA4UndoButton() {
+  const button = $("#undoA4Button");
+  if (button) button.disabled = a4UndoStack.length === 0;
+}
+
+function pushA4Undo() {
+  a4UndoStack.push(snapshotA4State());
+  if (a4UndoStack.length > A4_UNDO_LIMIT) {
+    a4UndoStack.shift();
+  }
+  updateA4UndoButton();
+}
+
+function undoA4Change() {
+  const snapshot = a4UndoStack.pop();
+  if (!snapshot) {
+    showToast("没有可撤回的 A4 操作");
+    return;
+  }
+  a4Items = snapshot.items;
+  a4Columns = snapshot.columns;
+  activeA4ItemId = snapshot.activeA4ItemId || null;
+  a4EditingItemId = null;
+  saveA4Layout();
+  renderA4Editor();
+  updateA4UndoButton();
+  showToast("已撤回上一步");
 }
 
 const A4_PAGE_WIDTH_PT = 595.28;
@@ -3624,6 +3677,7 @@ function renderA4Editor() {
   const pages = $("#a4Pages");
   if (!pages) return;
   upgradeA4ItemsMarkup();
+  updateA4UndoButton();
   $("#a4Columns").value = String(a4Columns);
   $("#a4Zoom").value = String(Math.round(a4Zoom * 100));
   $("#a4ZoomValue").textContent = `${Math.round(a4Zoom * 100)}%`;
@@ -3687,6 +3741,7 @@ function updateA4ItemControls() {
 function handleA4Focus(event) {
   const label = event.target.closest("[data-a4-item-id]");
   if (!label) return;
+  a4EditingItemId = null;
   activeA4ItemId = label.dataset.a4ItemId;
   document.querySelectorAll(".a4-label.active").forEach((item) => {
     item.classList.remove("active");
@@ -3695,11 +3750,21 @@ function handleA4Focus(event) {
   updateA4ItemControls();
 }
 
+function handleA4FocusOut(event) {
+  if (event.target.closest("[data-a4-item-id]")) {
+    a4EditingItemId = null;
+  }
+}
+
 function handleA4Input(event) {
   const label = event.target.closest("[data-a4-item-id]");
   if (!label) return;
   const item = a4Items.find((entry) => entry.id === label.dataset.a4ItemId);
   if (!item) return;
+  if (a4EditingItemId !== item.id) {
+    pushA4Undo();
+    a4EditingItemId = item.id;
+  }
   item.contentHtml = label.innerHTML;
   item.customEdited = true;
   saveA4Layout();
@@ -3712,6 +3777,7 @@ function handleA4ItemAction(event) {
   if (index < 0) return;
   const item = a4Items[index];
   const action = button.dataset.a4Action;
+  pushA4Undo();
 
   if (action === "font-down") {
     item.fontScale = Math.max(0.55, Number(item.fontScale || 1) - 0.1);
@@ -3918,9 +3984,6 @@ function buildLocationLabel(record) {
     `;
   }
   const genusPieces = [];
-  if (record.genusChinese) {
-    genusPieces.push(escapeHtml(record.genusChinese));
-  }
   if (record.genus) {
     const genusLatin = [
       record.genus,
@@ -3929,6 +3992,9 @@ function buildLocationLabel(record) {
       .filter(Boolean)
       .join(" ");
     genusPieces.push(taxonLatinHtml(genusLatin));
+  }
+  if (record.genusChinese) {
+    genusPieces.push(escapeHtml(record.genusChinese));
   }
   const secondLine = `属：${genusPieces.join(" ")}`;
 
