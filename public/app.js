@@ -529,6 +529,10 @@ function bindEvents() {
     printEntities(entities, getLabelCopies());
   });
   $("#addCurrentToA4Button").addEventListener("click", addCurrentToA4);
+  $("#addSelectedToA4Button").addEventListener(
+    "click",
+    addPreviewEntitiesToA4,
+  );
   $("#fillA4FromQueueButton").addEventListener("click", fillA4FromQueue);
   $("#clearA4Button").addEventListener("click", clearA4Layout);
   $("#exportA4PdfButton").addEventListener("click", exportA4Pdf);
@@ -2488,6 +2492,23 @@ function addCurrentToA4() {
   showToast(`已加入 ${copies} 组当前标签`);
 }
 
+function addPreviewEntitiesToA4() {
+  const selected = getSelectedPrintEntities();
+  const current = getLabelEntity(labelPreviewId);
+  const entities = selected.length ? selected : current ? [current] : [];
+  if (!entities.length) {
+    showToast("请先在两签预览中选择标签");
+    return;
+  }
+  const copies = getLabelCopies();
+  pushA4Undo();
+  entities.forEach((entity) => addEntityToA4(entity, copies));
+  activeA4ItemId = a4Items.at(-1)?.id || null;
+  saveA4Layout();
+  renderA4Editor();
+  showToast(`已将 ${entities.length} 组标签加入 A4 排版`);
+}
+
 function fillA4FromQueue() {
   const entities = getSelectedPrintEntities();
   if (!entities.length) {
@@ -3894,10 +3915,170 @@ function buildPrintSet(record) {
   `;
 }
 
+const COLLECTION_HABITAT_TERMS = [
+  "村间粪堆",
+  "腐烂牛尸",
+  "山间灌木",
+  "牛粪堆",
+  "山脚下",
+  "山脚",
+  "山腰",
+  "山顶",
+  "草原",
+  "杂草",
+  "牛粪",
+  "农田",
+  "林间",
+  "林下",
+  "灌木",
+  "水库",
+  "湖边",
+  "小河",
+  "垃圾",
+  "厕所",
+  "腐叶",
+  "粪堆",
+  "牛尸",
+  "蓝花",
+  "野草",
+  "草地",
+];
+const PROVINCE_BADGE_CHARACTERS =
+  "蒙黑桂藏宁新京津沪渝冀豫云辽吉湘皖鲁苏浙赣鄂粤琼川贵陕甘青闽晋";
+
+function getCollectionHabitatTokens(record) {
+  const tokens = new Set();
+  const habitat = String(record.habitat || "").trim();
+  const method = String(record.method || "").trim();
+  const add = (value) => {
+    const normalized = String(value || "").trim();
+    if (normalized.length >= 2) tokens.add(normalized);
+  };
+  add(habitat);
+  habitat
+    .split(/[、，,；;。.\s]+/)
+    .filter(Boolean)
+    .forEach((part) => {
+      add(part);
+      if (method) add(part.replaceAll(method, ""));
+      add(
+        part.replace(
+          /(附近|周围|旁边|中|上|下|边|旁|堆|地|区)$/,
+          "",
+        ),
+      );
+      for (let length = 2; length <= Math.min(6, part.length); length += 1) {
+        add(part.slice(0, length));
+      }
+    });
+  return [...tokens].sort((a, b) => b.length - a.length);
+}
+
+function isCollectionMethodText(text, record) {
+  const value = String(text || "");
+  const method = String(record.method || "").trim();
+  if (method && value.includes(method)) return true;
+  return ["扫网", "黄盘", "捕蝇笼", "灯诱", "水盘", "马氏网", "诱蝇笼", "网捕", "手捡"].some(
+    (item) => value.includes(item),
+  );
+}
+
+function isLikelyCollectionHabitatText(text, tokens, record) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (!value || isCollectionMethodText(value, record)) return false;
+  if (tokens.some((token) => value.includes(token))) return true;
+  return COLLECTION_HABITAT_TERMS.some((term) => value.includes(term));
+}
+
+function removeTrailingCollectionHabitat(text, tokens, record) {
+  let value = String(text || "").replace(/\s+$/, "");
+  if (!value) return value;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const token of tokens) {
+      const pattern = new RegExp(
+        `\\s*${escapeRegExp(token)}\\s*$`,
+      );
+      if (pattern.test(value)) {
+        value = value.replace(pattern, "").replace(/\s+$/, "");
+        changed = true;
+        break;
+      }
+    }
+    if (changed) continue;
+    const trailing = value.match(/^(.*?)(\s+)(\S+)$/);
+    if (
+      trailing &&
+      isLikelyCollectionHabitatText(trailing[3], tokens, record)
+    ) {
+      value = trailing[1].replace(/\s+$/, "");
+      changed = true;
+    }
+  }
+  return value;
+}
+
+function removeHabitatFromCollectionLine(line, index, record, tokens) {
+  let value = line;
+  if (index === 0) {
+    const badgeMatch = value.match(
+      new RegExp(`([${PROVINCE_BADGE_CHARACTERS}])(.*)$`),
+    );
+    if (badgeMatch) {
+      const rest = badgeMatch[2].trim();
+      if (
+        rest &&
+        !isCollectionMethodText(rest, record) &&
+        isLikelyCollectionHabitatText(rest, tokens, record)
+      ) {
+        value = value
+          .slice(0, value.length - badgeMatch[2].length)
+          .replace(/\s+$/, "");
+      }
+    }
+  } else if (index === 1) {
+    const coordinateMatch = value.match(/E\d/);
+    if (coordinateMatch && coordinateMatch.index > 0) {
+      const prefix = value.slice(0, coordinateMatch.index);
+      const coordinates = value.slice(coordinateMatch.index);
+      const cleaned = removeTrailingCollectionHabitat(
+        prefix,
+        tokens,
+        record,
+      );
+      value = `${cleaned ? `${cleaned} ` : ""}${coordinates}`;
+    } else {
+      value = removeTrailingCollectionHabitat(value, tokens, record);
+    }
+  }
+  return value;
+}
+
+function removeHabitatFromCollectionLines(record, lines) {
+  const tokens = getCollectionHabitatTokens(record);
+  return lines.map((line, index) =>
+    removeHabitatFromCollectionLine(line, index, record, tokens),
+  );
+}
+
+function stripHabitatFromCollectionLocality(value, record, tokens) {
+  let result = String(value || "");
+  result = result.replace(
+    /[（(]([^（）()]*)[）)]/g,
+    (match, inner) =>
+      isLikelyCollectionHabitatText(inner, tokens, record) ? "" : match,
+  );
+  return removeTrailingCollectionHabitat(result, tokens, record).trim();
+}
+
 function buildCollectionLabel(record) {
   const importedLines = record.collectionLabel?.lines;
   if (Array.isArray(importedLines) && importedLines.length) {
-    const lines = importedLines
+    const lines = removeHabitatFromCollectionLines(
+      record,
+      importedLines,
+    )
       .map((line, index) => {
         const strong =
           index === 0 || index === importedLines.length - 1
@@ -3910,14 +4091,18 @@ function buildCollectionLabel(record) {
   }
   const collection = resolveCollectionData(record);
   const badge = provinceBadge(collection.province);
+  const habitatTokens = getCollectionHabitatTokens(record);
   const firstLine = [
     collectionNumberWithPrefix(collection.bottleNo || ""),
     badge,
-    collection.habitat,
   ]
     .filter(Boolean)
     .join("   ");
-  const locality = collection.labelLocality || collection.locality || "地点未填写";
+  const locality = stripHabitatFromCollectionLocality(
+    collection.labelLocality || collection.locality || "地点未填写",
+    record,
+    habitatTokens,
+  );
   const longitude = coordinateText("E", collection.longitude);
   const latitude = coordinateText("N", collection.latitude);
   const elevation = collection.elevation
@@ -4076,21 +4261,68 @@ function buildLegacyLocationContentHtml(record) {
   );
 }
 
+function buildLegacyCollectionContentHtml(record) {
+  const importedLines = record.collectionLabel?.lines;
+  if (Array.isArray(importedLines) && importedLines.length) {
+    return importedLines
+      .map((line, index) => {
+        const strong =
+          index === 0 || index === importedLines.length - 1
+            ? " collection-line-strong"
+            : "";
+        return `<div class="collection-line${strong}">${escapeHtml(line)}</div>`;
+      })
+      .join("");
+  }
+  const collection = resolveCollectionData(record);
+  const badge = provinceBadge(collection.province);
+  const firstLine = [
+    collectionNumberWithPrefix(collection.bottleNo || ""),
+    badge,
+    collection.habitat,
+  ]
+    .filter(Boolean)
+    .join("   ");
+  const locality =
+    collection.labelLocality || collection.locality || "地点未填写";
+  const longitude = coordinateText("E", collection.longitude);
+  const latitude = coordinateText("N", collection.latitude);
+  const elevation = collection.elevation
+    ? `${elevationValue(collection.elevation)}m`
+    : "";
+  const coordinateLine = [longitude + latitude, elevation]
+    .filter(Boolean)
+    .join("  ");
+  const dateLine = `${collection.collector || ""}${collection.collectionDate || ""}`;
+  return (
+    `<div class="collection-line collection-line-strong">${escapeHtml(firstLine)}</div>` +
+    `<div class="collection-line">${escapeHtml(locality)}</div>` +
+    `<div class="collection-line">${escapeHtml(coordinateLine)}</div>` +
+    `<div class="collection-line">${escapeHtml(dateLine)}</div>`
+  );
+}
+
 function upgradeA4ItemsMarkup() {
   let changed = false;
   a4Items.forEach((item) => {
-    if (item.type !== "location") return;
     const record = getA4SourceRecord(item);
     if (!record) return;
     if (typeof item.customEdited !== "boolean") {
-      const legacy = buildLegacyLocationContentHtml(record);
+      const legacy =
+        item.type === "location"
+          ? buildLegacyLocationContentHtml(record)
+          : buildLegacyCollectionContentHtml(record);
       item.customEdited =
         normalizeA4MarkupForCompare(item.contentHtml) !==
         normalizeA4MarkupForCompare(legacy);
       changed = true;
     }
     if (!item.customEdited) {
-      const fresh = labelInnerHtml(buildLocationLabel(record));
+      const fresh = labelInnerHtml(
+        item.type === "location"
+          ? buildLocationLabel(record)
+          : buildCollectionLabel(record),
+      );
       if (item.contentHtml !== fresh) {
         item.contentHtml = fresh;
         changed = true;
