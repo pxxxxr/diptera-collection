@@ -32,7 +32,7 @@ GROUP_FAMILIES = {
     ],
     # Sepsidae is the lab's 鼓翅蝇科.
     "ULI": [
-        ("Sepsidae", "SEPS"),
+        ("Sepsidae", "SEP"),
     ],
 }
 
