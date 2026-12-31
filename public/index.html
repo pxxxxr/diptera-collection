@@ -379,6 +379,38 @@
           </section>
 
           <section class="view" id="view-bottles">
+            <div class="bottle-period-bar">
+              <div
+                class="bottle-period-tabs"
+                id="bottlePeriodTabs"
+                role="tablist"
+                aria-label="分瓶记录范围"
+              >
+                <button
+                  class="bottle-period-tab active"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-bottle-period="today"
+                >
+                  今日分瓶
+                  <span id="todayBottleCount">0</span>
+                </button>
+                <button
+                  class="bottle-period-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-bottle-period="history"
+                >
+                  历史记录
+                  <span id="historyBottleCount">0</span>
+                </button>
+              </div>
+              <span class="bottle-period-hint" id="bottlePeriodHint">
+                仅显示今天新增的分瓶记录
+              </span>
+            </div>
             <div class="filter-bar">
               <label class="filter-control">
                 <span>类群</span>

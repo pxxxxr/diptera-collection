@@ -160,6 +160,7 @@ let filters = {
   status: "",
   cabinet: "",
 };
+let bottlePeriod = "today";
 let originalFilters = {
   q: "",
   year: "",
@@ -400,13 +401,28 @@ async function initializeBackend() {
 function bindEvents() {
   $$(".nav-item[data-view]").forEach((button) => {
     button.addEventListener("click", () => {
+      if (button.dataset.view === "bottles") {
+        bottlePeriod = "today";
+      }
       setView(button.dataset.view);
       closeMobileSidebar();
     });
   });
 
   $$("[data-open-view]").forEach((button) => {
-    button.addEventListener("click", () => setView(button.dataset.openView));
+    button.addEventListener("click", () => {
+      if (button.dataset.openView === "bottles") {
+        bottlePeriod = "today";
+      }
+      setView(button.dataset.openView);
+    });
+  });
+
+  $$(".bottle-period-tab[data-bottle-period]").forEach((button) => {
+    button.addEventListener("click", () => {
+      bottlePeriod = button.dataset.bottlePeriod;
+      renderBottleTable();
+    });
   });
 
   $("#mobileMenuButton").addEventListener("click", () => {
@@ -1420,6 +1436,9 @@ function updateStorageHealth() {
 
 function setView(view, updateHash = true) {
   if (!VIEW_META[view]) return;
+  if (view === "bottles" && currentView !== "bottles") {
+    bottlePeriod = "today";
+  }
   currentView = view;
   $$(".view").forEach((section) => {
     section.classList.toggle("active", section.id === `view-${view}`);
@@ -1440,6 +1459,9 @@ function setView(view, updateHash = true) {
   }
   if (view === "labels") {
     renderLabelView();
+  }
+  if (view === "bottles") {
+    renderBottleTable();
   }
   renderIcons();
 }
@@ -1859,17 +1881,43 @@ function clearOriginalFilters() {
   renderOriginalTable();
 }
 
-function getFilteredRecords() {
+function localDateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function getBottleRecordDateKey(record) {
+  return localDateKey(record.createdAt || record.updatedAt || "");
+}
+
+function isTodayBottleRecord(record) {
+  return getBottleRecordDateKey(record) === localDateKey(new Date());
+}
+
+function recordMatchesBottleFilters(record, query) {
+  if (filters.group && record.group !== filters.group) return false;
+  if (filters.family && record.family !== filters.family) return false;
+  if (filters.status && record.detStatus !== filters.status) return false;
+  if (filters.cabinet && record.cabinet !== filters.cabinet) return false;
+  if (query && !recordSearchText(record).includes(query)) return false;
+  return true;
+}
+
+function getFilteredRecords(options = {}) {
   const query = filters.q.toLowerCase();
-  return appState.records
-    .filter((record) => {
-      if (filters.group && record.group !== filters.group) return false;
-      if (filters.family && record.family !== filters.family) return false;
-      if (filters.status && record.detStatus !== filters.status) return false;
-      if (filters.cabinet && record.cabinet !== filters.cabinet) return false;
-      if (query && !recordSearchText(record).includes(query)) return false;
-      return true;
-    })
+  const baseRecords = appState.records.filter((record) =>
+    recordMatchesBottleFilters(record, query),
+  );
+  const records = options.ignorePeriod
+    ? baseRecords
+    : baseRecords.filter((record) =>
+        bottlePeriod === "history"
+          ? !isTodayBottleRecord(record)
+          : isTodayBottleRecord(record),
+      );
+  return records
     .sort((a, b) => {
       const byBottle = String(a.bottleNo).localeCompare(String(b.bottleNo), "zh-CN", {
         numeric: true,
@@ -1881,7 +1929,21 @@ function getFilteredRecords() {
 function renderBottleTable() {
   const body = $("#bottleTableBody");
   const records = getFilteredRecords();
+  const baseRecords = getFilteredRecords({ ignorePeriod: true });
+  const todayCount = baseRecords.filter(isTodayBottleRecord).length;
+  const historyCount = baseRecords.length - todayCount;
   $("#bottleResultCount").textContent = records.length;
+  $("#todayBottleCount").textContent = todayCount;
+  $("#historyBottleCount").textContent = historyCount;
+  $$(".bottle-period-tab[data-bottle-period]").forEach((button) => {
+    const active = button.dataset.bottlePeriod === bottlePeriod;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  $("#bottlePeriodHint").textContent =
+    bottlePeriod === "today"
+      ? "仅显示今天新增的分瓶记录"
+      : "显示今天以前保存的分瓶记录";
   const hasSamples = appState.records.some((record) => record.isSample);
   $("#sampleNote").hidden = !hasSamples;
   $("#selectedCount").textContent = [...selectedForPrint].filter((key) =>
@@ -1889,10 +1951,31 @@ function renderBottleTable() {
   ).length;
 
   if (!records.length) {
+    const hasFilter = Boolean(
+      filters.q ||
+        filters.group ||
+        filters.family ||
+        filters.status ||
+        filters.cabinet,
+    );
+    const emptyTitle = hasFilter
+      ? "没有匹配记录"
+      : bottlePeriod === "today"
+        ? "今天还没有分瓶记录"
+        : "还没有历史记录";
+    const emptyDetail = hasFilter
+      ? "调整筛选条件或新增瓶子"
+      : bottlePeriod === "today"
+        ? "前一天及更早的记录保存在“历史记录”中"
+        : "今天以前保存的分瓶会出现在这里";
     body.innerHTML = `
       <tr>
         <td colspan="8">
-          ${emptyStateHtml("search-x", "没有匹配记录", "调整筛选条件或新增瓶子")}
+          ${emptyStateHtml(
+            hasFilter ? "search-x" : "archive",
+            emptyTitle,
+            emptyDetail,
+          )}
         </td>
       </tr>
     `;
@@ -4787,6 +4870,7 @@ async function handleRecordSubmit(event) {
     createRecord(data);
   }
 
+  bottlePeriod = "today";
   $("#recordDialog").close();
   renderAll();
   persistState();

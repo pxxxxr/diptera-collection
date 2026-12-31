@@ -980,6 +980,68 @@ tbody tr:last-child td {
   padding: 0 4px;
 }
 
+.bottle-period-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.bottle-period-tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.bottle-period-tab {
+  min-height: 32px;
+  padding: 6px 11px;
+  color: var(--muted-strong);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.bottle-period-tab:hover {
+  color: var(--primary);
+  background: var(--surface-green);
+}
+
+.bottle-period-tab.active {
+  color: #ffffff;
+  background: var(--primary);
+}
+
+.bottle-period-tab span {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 5px;
+  padding: 0 5px;
+  place-items: center;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.bottle-period-tab:not(.active) span {
+  color: var(--muted-strong);
+  background: var(--surface-soft);
+}
+
+.bottle-period-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .bottle-toolbar,
 .storage-toolbar {
   display: flex;
@@ -2613,6 +2675,12 @@ body.a4-horizontal-dragging {
 }
 
 @media (max-width: 760px) {
+  .bottle-period-bar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
   .module-bar {
     gap: 10px;
     padding: 0 12px;
