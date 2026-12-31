@@ -4522,6 +4522,7 @@ function resolveCollectionData(record) {
     collector: original?.collector || record.collector || "",
     collectionDate:
       original?.collectionDate || record.collectionDate || "",
+    method: original?.method || record.method || "",
   };
 }
 
@@ -5315,6 +5316,13 @@ function openDetail(recordId) {
 }
 
 function renderDetail(record) {
+  const collection = resolveCollectionData(record);
+  const collectionLocality =
+    collection.locality ||
+    collection.labelLocality ||
+    record.locality ||
+    record.labelLocality ||
+    "—";
   const familyText = record.family
     ? `${record.family}${record.familyLatin ? ` · ${record.familyLatin}` : ""}`
     : groupDisplayName(record.group);
@@ -5390,11 +5398,11 @@ function renderDetail(record) {
     <section class="detail-section">
       <h3>采集</h3>
       <div class="detail-grid">
-        ${detailField("日期", record.collectionDate || "—")}
-        ${detailField("采集人", record.collector || "—")}
-        ${detailField("采集地", record.locality || "—")}
-        ${detailField("方式", record.method || "—")}
-        ${detailField("生境", record.habitat || "—")}
+        ${detailField("日期", collection.collectionDate || "—")}
+        ${detailField("采集人", collection.collector || "—")}
+        ${detailField("采集地", collectionLocality)}
+        ${detailField("方式", collection.method || "—")}
+        ${detailField("生境", collection.habitat || "—")}
         ${detailField("更新", formatDateTime(record.updatedAt))}
       </div>
     </section>
