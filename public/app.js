@@ -2233,12 +2233,19 @@ function renderLabelPreview() {
   const stage = $("#labelPreviewStage");
   const notice = $("#labelPreviewNotice");
   const queueButtonLabel = $("#printQueueButton span");
+  const addCurrentButtonLabel = $("#addCurrentToA4Button span");
   if (!stage) return;
   if (queueButtonLabel) {
     queueButtonLabel.textContent =
       selectedEntities.length > 1
         ? `打印队列（${selectedEntities.length} 组）`
         : "打印队列";
+  }
+  if (addCurrentButtonLabel) {
+    addCurrentButtonLabel.textContent =
+      selectedEntities.length > 1
+        ? `加入已选（${selectedEntities.length}组）`
+        : "加入当前标签";
   }
   if (!entity) {
     notice.hidden = true;
@@ -2478,18 +2485,7 @@ function addEntityToA4(entity, copies) {
 }
 
 function addCurrentToA4() {
-  const entity = getLabelEntity(labelPreviewId);
-  if (!entity) {
-    showToast("请先选择一条瓶记录");
-    return;
-  }
-  const copies = getLabelCopies();
-  pushA4Undo();
-  addEntityToA4(entity, copies);
-  activeA4ItemId = a4Items.at(-1)?.id || null;
-  saveA4Layout();
-  renderA4Editor();
-  showToast(`已加入 ${copies} 组当前标签`);
+  addPreviewEntitiesToA4();
 }
 
 function addPreviewEntitiesToA4() {
