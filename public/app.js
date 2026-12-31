@@ -22,7 +22,7 @@ const GROUP_META = {
     familyLatin: "Phoridae",
   },
   ULI: {
-    short: "SEP",
+    short: "SEPS",
     name: "鼓翅蝇",
     fullName: "鼓翅蝇类",
     latin: "Sepsidae",
@@ -88,7 +88,7 @@ const FAMILY_CODE_BY_LATIN = {
   Nycteribiidae: "NYCT",
   Streblidae: "STRE",
   Phoridae: "PHO",
-  Sepsidae: "SEP",
+  Sepsidae: "SEPS",
   Ulidiidae: "ULI",
   Pallopteridae: "PAL",
 };
@@ -109,7 +109,7 @@ const FAMILY_CODE_BY_CN = {
   蛛蝇科: "NYCT",
   蝠蝇科: "STRE",
   蚤蝇科: "PHO",
-  鼓翅蝇科: "SEP",
+  鼓翅蝇科: "SEPS",
   斑蝇科: "ULI",
 };
 

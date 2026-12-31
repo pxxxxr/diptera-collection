@@ -265,7 +265,7 @@ async function main() {
         group: 'ULI',
         originalBottle: '25-529',
         family: '鼓翅蝇科',
-        familyLatin: 'Ulidiidae',
+        familyLatin: 'Sepsidae',
         genusChinese: '',
         genus: '',
         species: ''
