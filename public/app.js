@@ -4791,7 +4791,11 @@ function nextChildBottleNo(parent) {
   if (typeof parent === "object" && parent?.family) {
     const collectionNo =
       parent.originalBottle || resolveCollectionData(parent).bottleNo || "";
-    const familyCode = getFamilyCode(parent) || parent.group || "";
+    const familyCode =
+      getFamilyCode(parent) ||
+      GROUP_META[parent.group]?.short ||
+      parent.group ||
+      "";
     if (collectionNo && familyCode) {
       const familyBase = `${collectionNo}-${familyCode}`;
       prefix = parentBottleNo.startsWith(`${familyBase}-`)
@@ -5026,7 +5030,16 @@ function generateBottleNo() {
     $("#originalBottle").focus();
     return;
   }
-  const prefix = `${original}-${group}`;
+  const familyCode = getFamilyCode({
+    group,
+    family: $("#family").value.trim(),
+    familyLatin: $("#familyLatin").value.trim(),
+  });
+  const code =
+    group === "CAL"
+      ? "CAL"
+      : familyCode || GROUP_META[group]?.short || group;
+  const prefix = `${original}-${code}`;
   const pattern = new RegExp(
     `^${escapeRegExp(prefix)}-(\\d{2,3})$`,
     "i",
